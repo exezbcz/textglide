@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { UploadSimple } from "@phosphor-icons/react";
+import type { PdfSelectionController } from "textglide";
+import { PdfPane, SIDES, type Side } from "./PdfPane";
+import { loadPdfFromBytes, loadPdfFromUrl, type LoadedPdf } from "./pdfRenderer";
+import { selectWithBrowser, selectWithTextglide } from "./preselect";
+import { cn, SegmentedControl, Shell } from "./ui/tuffui";
+
+/** `shown` is selected on both sides until the visitor drags, so the difference is there on arrival. */
+const SAMPLES = {
+  "equation.pdf": { label: "Equation", shown: ["scores", "other"] },
+  "columns.pdf": { label: "Two columns", shown: ["Browsers", "at all."] },
+  "browser-export.pdf": { label: "Web page", shown: ["Adam also", "near zero."] },
+} as const;
+type Sample = keyof typeof SAMPLES;
+
+/** The same PDF twice: PDF.js on the left, PDF.js with textglide on the right. */
+export function Sandbox() {
+  const [source, setSource] = useState<Sample | File>("equation.pdf");
+  const [pdf, setPdf] = useState<{ doc: LoadedPdf; source: Sample | File } | null>(null);
+  const [error, setError] = useState("");
+  const [side, setSide] = useState<Side>("pdfjs"); // the half a phone shows
+  const [dropping, setDropping] = useState(false);
+  const left = useRef<HTMLDivElement>(null);
+  const right = useRef<HTMLDivElement>(null);
+  const scrolling = useRef<HTMLDivElement | null>(null);
+  const touched = useRef(false);
+
+  useEffect(() => {
+    let stale = false;
+    let loaded: LoadedPdf | undefined;
+    touched.current = false;
+    setError("");
+    const load = typeof source === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${source}`) : source.arrayBuffer().then(loadPdfFromBytes);
+    load.then(
+      (doc) => {
+        loaded = doc;
+        if (stale) return void doc.destroy();
+        for (const pane of [left.current, right.current]) pane?.scrollTo(0, 0);
+        setPdf({ doc, source });
+      },
+      () => !stale && setError("That file could not be opened. Is it a PDF without a password?"),
+    );
+    return () => {
+      stale = true;
+      void loaded?.destroy();
+    };
+  }, [source]);
+
+  const shown = pdf && typeof pdf.source === "string" ? SAMPLES[pdf.source].shown : null;
+  const onPageReady = useCallback(
+    (layer: HTMLElement, controller: PdfSelectionController | null) => {
+      if (!shown || touched.current) return;
+      if (controller) selectWithTextglide(controller, shown);
+      else selectWithBrowser(layer, shown);
+    },
+    [shown],
+  );
+
+  /** Both halves show the same part of the page. */
+  const follow = useCallback((from: HTMLDivElement) => {
+    if (scrolling.current && scrolling.current !== from) return;
+    const to = from === left.current ? right.current : left.current;
+    if (!to) return;
+    scrolling.current = from;
+    to.scrollTo(from.scrollLeft, from.scrollTop);
+    requestAnimationFrame(() => (scrolling.current = null));
+  }, []);
+
+  return (
+    <div
+      className="relative flex h-full flex-col gap-3"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDropping(false);
+        const file = e.dataTransfer.files[0];
+        if (file) setSource(file);
+      }}
+    >
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
+        <Shell className="flex max-w-full items-center gap-1 rounded-full">
+          <SegmentedControl
+            label="Sample PDF"
+            value={typeof source === "string" ? source : null}
+            onChange={setSource}
+            options={(Object.keys(SAMPLES) as Sample[]).map((file) => ({ value: file, label: SAMPLES[file].label }))}
+          />
+          <label className={cn("button-quiet has-focus-visible:outline-2", typeof source !== "string" && "text-foreground")} title="The file stays on your computer">
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) setSource(file);
+                e.target.value = "";
+              }}
+            />
+            <UploadSimple size={14} />
+            <span className="max-w-32 truncate max-sm:hidden">{typeof source === "string" ? "Open PDF" : source.name}</span>
+            <span className="sm:hidden">Open</span>
+          </label>
+        </Shell>
+        <Shell className="rounded-full md:hidden">
+          <SegmentedControl label="Show" value={side} onChange={setSide} options={(Object.keys(SIDES) as Side[]).map((s) => ({ value: s, label: SIDES[s].title }))} />
+        </Shell>
+      </div>
+
+      <div className="flex min-h-0 flex-1 gap-3" onPointerDownCapture={() => (touched.current = true)}>
+        <PdfPane side="pdfjs" pdf={pdf?.doc ?? null} scrollerRef={left} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "pdfjs" && "max-md:hidden")} />
+        <PdfPane side="textglide" pdf={pdf?.doc ?? null} scrollerRef={right} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "textglide" && "max-md:hidden")} />
+      </div>
+
+      {error && (
+        <p role="alert" className="absolute bottom-6 left-1/2 w-max max-w-[90%] -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-[13px] text-white">
+          {error}
+        </p>
+      )}
+      {dropping && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[20px] bg-surface/90 text-[15px] font-medium shadow-[inset_0_0_0_2px_var(--brand)]">
+          Drop your PDF. It stays on your computer.
+        </div>
+      )}
+    </div>
+  );
+}

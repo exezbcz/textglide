@@ -1,0 +1,27 @@
+% Original text, written for the textglide demo. Compile: pdflatex latex-paper.tex
+\documentclass[11pt]{article}
+\usepackage[paperwidth=330pt,paperheight=470pt,margin=30pt,top=28pt]{geometry}
+\usepackage[T1]{fontenc}\usepackage{lmodern,amsmath,amssymb}
+\setlength{\parindent}{0pt}\setlength{\parskip}{7pt}\pagestyle{empty}
+\begin{document}
+{\large\bfseries 3.2\quad Scaled dot-product attention}
+
+Each query is compared with every key. We divide the scores by $\sqrt{d_k}$ and apply a softmax to get the weights on the values:
+\begin{equation}
+\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+\end{equation}
+Without the scaling, large $d_k$ pushes the softmax into regions where its gradient is close to zero.
+
+For one head, the scores form a matrix whose row $i$ says how much token $i$ looks at the others:
+\begin{equation}
+A=\begin{pmatrix}
+a_{11} & a_{12} & \cdots & a_{1n}\\
+a_{21} & a_{22} & \cdots & a_{2n}\\
+\vdots & \vdots & \ddots & \vdots\\
+a_{n1} & a_{n2} & \cdots & a_{nn}
+\end{pmatrix},\qquad \sum_{j=1}^{n} a_{ij}=1
+\end{equation}
+Every row sums to one, so the output is a weighted average.
+
+A mask sets the scores of later tokens to $-\infty$ before the softmax, which keeps the model from reading ahead.
+\end{document}

@@ -1,0 +1,29 @@
+name: Selection goes wrong
+description: The highlight, the drag or the copied text is not what you expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: I dragged from "..." to "..." on page 3. It also selected the footnote.
+    validations:
+      required: true
+  - type: textarea
+    id: pdf
+    attributes:
+      label: The PDF
+      description: Drag the file in here, or link to it. Issues are public, so don't attach anything private. One page or a screenshot is fine.
+  - type: checkboxes
+    id: pdfjs
+    attributes:
+      label: Compared with PDF.js alone
+      options:
+        - label: The same drag works better without textglide
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: textglide 0.1.0, pdfjs-dist 6.5.438, Chrome 156 on macOS
+    validations:
+      required: true

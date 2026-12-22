@@ -1,0 +1,78 @@
+# Benchmarks
+
+Two questions: how much does textglide add to your bundle, and does selecting get slower?
+
+```bash
+npm install
+npx playwright install chromium
+npm run bench:size
+npm run bench:speed
+```
+
+Both scripts write their results into the tables below.
+
+## Size
+
+<!-- size:start -->
+| File | Minified | Gzipped |
+| --- | --: | --: |
+| textglide (attachTextglide) | 79.6 KB | 30.1 KB |
+| textglide (styles.css) | 1.8 KB | 0.7 KB |
+| **textglide in total** | 81.5 KB | 30.8 KB |
+| PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
+| PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
+| PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
+| **PDF.js in total** | 1921.0 KB | 567.5 KB |
+<!-- size:end -->
+
+KB is 1,000 bytes.
+
+## Speed
+
+Main-thread CPU time per mouse move during a selection, in milliseconds. Median of all rounds, with the lowest and highest in brackets.
+
+<!-- speed:start -->
+| Page | Text items | PDF.js | PDF.js + textglide |
+| --- | --: | --: | --: |
+| notes | 144 | 2.8 (1.9–3.2) | 2.5 (1.9–3.1) |
+| two columns | 271 | 4.6 (2.5–5.4) | 3.3 (2.6–3.8) |
+| 3,000 words | 5925 | 23.7 (22.2–24.6) | 7.8 (5.4–8.9) |
+<!-- speed:end -->
+
+On ordinary pages the difference is too small to notice. On the page with 3,000 words, PDF.js alone needs more than one 60 fps frame (16.7 ms) per move. With textglide a typical move takes about half a frame.
+
+The slowest single move of each drag:
+
+<!-- worst:start -->
+| Page | PDF.js | PDF.js + textglide |
+| --- | --: | --: |
+| notes | 7 (5–8) | 6 (5–7) |
+| two columns | 11 (7–12) | 6 (5–8) |
+| 3,000 words | 41 (38–47) | 21 (20–24) |
+<!-- worst:end -->
+
+And the work done once per page. textglide reads a page after PDF.js has drawn it:
+
+<!-- once:start -->
+| Page | PDF.js renders it | textglide reads it |
+| --- | --: | --: |
+| notes | 52 (44–60) | 5 (4–6) |
+| two columns | 67 (56–70) | 7 (6–7) |
+| 3,000 words | 152 (144–161) | 35 (32–39) |
+<!-- once:end -->
+
+### How it is measured
+
+- Both versions run the stock PDF.js `PDFViewer` with its own CSS. The textglide one adds a single `attachTextglide()` call. See [viewer.ts](viewer.ts).
+- The three PDFs are in this repo or made by the script: notes is `browser-export.pdf` from the demo, two columns is `bench/pdfs/two-columns.pdf` (page 1 of the demo's `two-column-paper.pdf`), and the 3,000-word page is generated.
+- Playwright presses the mouse on the first word and makes 80 moves across the page, one per frame. The path is the same for both.
+- The time comes from Chromium's `Performance.getMetrics` in `threadTicks` mode. That counts CPU time on the main thread, so other programs disturb it less than wall time would.
+- The versions take turns, and the order flips every round.
+
+### What it doesn't tell you
+
+- It is one machine and one browser: <!-- machine:start -->Apple M3 Pro, headless Chromium 156.0.8078.4, PDF.js 6.5.438, 5 rounds, 2026-12-22.<!-- machine:end -->
+- The 3,000-word page is synthetic, made to be hard. Real pages have a few hundred text items.
+- GPU and compositor time are not counted.
+
+The raw numbers are in [speed.json](speed.json).

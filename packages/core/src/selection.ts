@@ -1,0 +1,1248 @@
+import { stepEdgeAutoscroll, type AutoscrollRemainder } from "./autoscroll.ts";
+import {
+  caretEquals,
+  caretRect,
+  compareCarets,
+  expandCaretToLine,
+  expandCaretToParagraph,
+  expandCaretToWord,
+  orderCarets,
+  pageEndCaret,
+  pageStartCaret,
+} from "./caret.ts";
+import { getPageFrameBounds, rectBottom, rectRight, rotateRectToScreen } from "./geometry.ts";
+import { computePageHighlightGeometry } from "./highlight.ts";
+import { expandRectsToVectorInk, getVectorInkMask, inkMaskState } from "./inkProbe.ts";
+import { resolveExtendKey, scrollDeltaToReveal, type KeyboardContext } from "./keyboard.ts";
+import { PageRegistry, type MountedPage } from "./registry.ts";
+import { computeUtf16Ranges, extractSliceText, joinMultiPageText } from "./text.ts";
+import type {
+  DocCaret,
+  DocumentSelection,
+  NormalizedRect,
+  PageLayout,
+  PageSelectionSlice,
+  PdfSelectionOptions,
+  Point,
+  RegisteredPageHandle,
+  SelectionGranularity,
+  Utf16Interval,
+} from "./types.ts";
+
+type GestureState = {
+  pointerId: number;
+  pointerType: string;
+  startClient: Point;
+  client: Point;
+  anchor: DocCaret | null;
+  rawFocus: DocCaret | null;
+  focus: DocCaret | null;
+  granularity: SelectionGranularity;
+  anchorRange: { start: DocCaret; end: DocCaret } | null;
+  preferredBlockByPage: Map<number, number>;
+  previousLineByPage: Map<number, number>;
+  pendingMargin: boolean;
+  moved: boolean;
+  shift: boolean;
+  capturedPointer: boolean;
+  startedOnLink: boolean;
+};
+
+type DocumentEdge = "start" | "end";
+
+type CachedRectSlice = {
+  key: string;
+  rects: NormalizedRect[];
+  obstacles: NormalizedRect[];
+};
+
+const INTERACTIVE_SELECTOR =
+  "input, textarea, select, button, label, summary, [role=button], [contenteditable], .annotationEditorLayer";
+const LINK_SELECTOR = "a, .linkAnnotation";
+
+const DRAG_THRESHOLD_PX = 3;
+const TAP_MAX_MOVE_PX = 10;
+const TAP_MAX_MS = 500;
+const TOUCH_SETTLE_MS = 300;
+const REVEAL_MARGIN_PX = 24;
+const MAX_PARALLEL_LOADS = 4;
+
+export type PdfSelectionController = {
+  /** Register a rendered PDF.js page (safe to call again on zoom/re-render). */
+  registerPage: (handle: RegisteredPageHandle) => () => void;
+  /** Unregister a page (e.g. when scrolled out of a virtualized render window). */
+  unregisterPage: (page: number) => void;
+  /** Read the current document selection, or null when collapsed/empty. */
+  getSelection: () => DocumentSelection | null;
+  /** Programmatically set selection between two document carets. */
+  setSelection: (anchor: DocCaret, focus: DocCaret) => void;
+  /** Select all known text, or the whole document when `pageCount` and `loadPageLayout` are set. */
+  selectAll: () => void;
+  /** Clear the active selection and remove all live overlays. */
+  clear: () => void;
+  /** Forget everything about the open document: selection, pages and cached layouts. Call it when the host opens another one. */
+  reset: () => void;
+  /** Get the structured PageLayout for a page (for diagnostics / custom integrations). */
+  getPageLayout: (page: number) => PageLayout | null;
+  /** Dispose all listeners and overlays. */
+  destroy: () => void;
+};
+
+function isMacPlatform(doc: Document): boolean {
+  const nav = doc.defaultView?.navigator;
+  return /Mac|iPhone|iPad|iPod/u.test(nav?.platform ?? nav?.userAgent ?? "");
+}
+
+function isEditableNode(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return (target as HTMLElement).isContentEditable === true || Boolean(target.closest("[contenteditable]"));
+}
+
+/**
+ * Create an instance-scoped geometric PDF selection controller.
+ * Mount multiple independent instances on the same page with zero cross-talk.
+ */
+export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionController {
+  const {
+    scroller,
+    container = scroller,
+    shouldIgnoreTarget,
+    loadPageLayout,
+    maxCachedPages = 48,
+    dehyphenate = true,
+    normalizeUnicode = true,
+    marginMarkers = true,
+    renderOverlay = true,
+    probeVectorInk = true,
+    enableTouch = true,
+    onChange,
+    onComplete,
+    onClear,
+  } = options;
+
+  const doc = scroller.ownerDocument;
+  const view = doc.defaultView!;
+  const abort = new AbortController();
+  const { signal } = abort;
+
+  const registry = new PageRegistry({ maxCachedPages, renderOverlay, marginMarkers });
+  const rectSliceCache = new Map<number, CachedRectSlice>();
+
+  let current: DocumentSelection | null = null;
+  /** Retained independently of `current` so single-click + Shift+Arrow works and selection can collapse to zero. */
+  let collapsedCaret: DocCaret | null = null;
+  let gesture: GestureState | null = null;
+  let rafId: number | null = null;
+  let lastFrameTs = 0;
+  let lastClickTime = 0;
+  let lastClickPoint: Point = { x: 0, y: 0 };
+  let clickCount = 0;
+  let lastGestureDragged = false;
+  let ownsCopy = false;
+  let destroyed = false;
+  let preloadGen = 0;
+  let lastCommittedSig = "";
+  /** Bumped by every selection change; cancels a pending load of the document's edge pages. */
+  let edgeGen = 0;
+  /** Bumped by reset(), so a layout still loading from the previous document is dropped. */
+  let documentEpoch = 0;
+  /** Column kept across consecutive Shift+Up/Down presses. */
+  let goalX: number | null = null;
+  /** What we last wrote to the browser Selection. Carets, not nodes, so unmounted DOM is not retained. */
+  let syncedCarets: { anchor: DocCaret; focus: DocCaret } | null = null;
+  let touchTap: { pointerId: number; start: Point; time: number; sig: string } | null = null;
+  let settleTimer: number | null = null;
+  const scrollRemainder: AutoscrollRemainder = { x: 0, y: 0 };
+  /** Pages registered while hidden (0x0), waiting for a size. */
+  const pendingMounts = new Map<number, () => void>();
+
+  const pinnedRange = () =>
+    current ? { startPage: current.start.page, endPage: current.end.page } : null;
+
+  const setOwning = (owning: boolean) => {
+    ownsCopy = owning;
+    if (owning) container.setAttribute("data-textglide-owning", "true");
+    else container.removeAttribute("data-textglide-owning");
+  };
+
+  /** Looks the page up on each call, so slices held by the host never retain an unmounted page's DOM. */
+  const measurePage = (layout: PageLayout) => {
+    const entry = registry.mounted.get(layout.page);
+    const mp = entry?.layout === layout ? entry : undefined;
+    const canvas = probeVectorInk ? mp?.canvas : null;
+    const bounds = mp ? getPageFrameBounds(mp.textLayer, mp.pageElement) : undefined;
+    const pageSize =
+      bounds && bounds.width > 0 && bounds.height > 0
+        ? { width: bounds.width, height: bounds.height }
+        : layout.viewportSize;
+    return { entry, mp, canvas, bounds, pageSize };
+  };
+
+  const computeSliceGeometry = (layout: PageLayout, start: DocCaret, end: DocCaret): CachedRectSlice => {
+    const { entry, mp, canvas, bounds, pageSize } = measurePage(layout);
+    const canvasSig = canvas ? `${canvas.width}x${canvas.height}` : "0";
+    const baseKey = `${layout.version}:${start.runIndex}:${start.offset}:${end.runIndex}:${end.offset}:${Math.round(pageSize.width)}x${Math.round(pageSize.height)}:${canvasSig}`;
+
+    const cached = rectSliceCache.get(layout.page);
+    const ink = inkMaskState(canvas);
+    if (cached && !ink.provisional && cached.key === `${baseKey}:${ink.revision}`) return cached;
+
+    const geom = computePageHighlightGeometry(
+      layout,
+      start.runIndex,
+      start.offset,
+      end.runIndex,
+      end.offset,
+      pageSize,
+      mp?.dom,
+      bounds,
+    );
+    const rects =
+      canvas && geom.rects.length
+        ? expandRectsToVectorInk(geom.rects, canvas, pageSize, layout, geom.obstacles)
+        : geom.rects;
+
+    // The probe may have just built or refreshed the mask, so read its revision again
+    const slice = { key: `${baseKey}:${inkMaskState(canvas).revision}`, rects, obstacles: geom.obstacles };
+    // A slice from a superseded layout must not displace the mounted page's entry
+    if (mp || !entry) rectSliceCache.set(layout.page, slice);
+    return slice;
+  };
+
+  /**
+   * Materialize a multi-page DocumentSelection:
+   * - Mounted pages compute cached rects (+ cached 1-bit vector InkMask).
+   * - Unmounted pages compute `rects`, `text`, `rawText`, and `utf16Ranges` lazily (zero freeze on 200-page drags!).
+   */
+  const buildDocumentSelection = (
+    anchor: DocCaret,
+    focus: DocCaret,
+    granularity: SelectionGranularity,
+    isDragging: boolean,
+  ): DocumentSelection | null => {
+    if (caretEquals(anchor, focus)) return null;
+    const { start, end } = orderCarets(anchor, focus);
+    const slices: PageSelectionSlice[] = [];
+    const incompletePages: number[] = [];
+
+    for (let pageNum = start.page; pageNum <= end.page; pageNum++) {
+      // Closures below must not capture `mp`: they outlive the page's DOM
+      const mp = registry.mounted.get(pageNum);
+      const layout = mp?.layout ?? registry.getLayout(pageNum);
+      if (!layout) {
+        incompletePages.push(pageNum);
+        continue;
+      }
+      if (!layout.runs.length) continue;
+
+      const pageStart = pageNum === start.page ? start : pageStartCaret(layout);
+      const pageEnd = pageNum === end.page ? end : pageEndCaret(layout);
+      if (!pageStart || !pageEnd || compareCarets(pageStart, pageEnd) >= 0) continue;
+
+      // Mounted pages evaluate eagerly for same-frame SVG painting; unmounted pages stay lazy!
+      let geometry: CachedRectSlice | null = null;
+      if (mp) {
+        geometry = computeSliceGeometry(layout, pageStart, pageEnd);
+        if (!geometry.rects.length) continue;
+      }
+
+      let cachedText: { text: string; rawText: string } | null = null;
+      const ensureText = () =>
+        (cachedText ??= extractSliceText(
+          layout,
+          pageStart.runIndex,
+          pageStart.offset,
+          pageEnd.runIndex,
+          pageEnd.offset,
+          { dehyphenate, normalizeUnicode },
+        ));
+
+      let cachedUtf16: { ranges: Utf16Interval[]; envelope?: Utf16Interval } | null = null;
+      const ensureUtf16 = () =>
+        (cachedUtf16 ??= computeUtf16Ranges(
+          layout,
+          pageStart.runIndex,
+          pageStart.offset,
+          pageEnd.runIndex,
+          pageEnd.offset,
+        ));
+
+      const slice: PageSelectionSlice = {
+        page: pageNum,
+        start: pageStart,
+        end: pageEnd,
+        get rects() {
+          return (geometry ??= computeSliceGeometry(layout, pageStart, pageEnd)).rects;
+        },
+        get obstacles() {
+          return (geometry ??= computeSliceGeometry(layout, pageStart, pageEnd)).obstacles;
+        },
+        get text() {
+          return ensureText().text;
+        },
+        get rawText() {
+          return ensureText().rawText;
+        },
+        get utf16Ranges() {
+          return ensureUtf16().ranges;
+        },
+        get utf16Range() {
+          return ensureUtf16().envelope;
+        },
+      };
+
+      slices.push(slice);
+    }
+
+    if (!slices.length) return null;
+
+    let cachedDocText: string | null = null;
+    let cachedDocRaw: string | null = null;
+
+    return {
+      anchor,
+      focus,
+      start,
+      end,
+      granularity,
+      pages: slices,
+      incompletePages,
+      isDragging,
+      get text() {
+        return (cachedDocText ??= joinMultiPageText(
+          slices.map((s) => s.text),
+          dehyphenate,
+        ));
+      },
+      get rawText() {
+        return (cachedDocRaw ??= slices.map((s) => s.rawText).join("\n"));
+      },
+    };
+  };
+
+  /** Batch ALL layout reads BEFORE SVG writes (zero layout thrashing!). */
+  const paintOverlays = (selection: DocumentSelection | null): DOMRect => {
+    const byPage = new Map<number, PageSelectionSlice>();
+    if (selection) {
+      for (const slice of selection.pages) byPage.set(slice.page, slice);
+    }
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const jobs: Array<{
+      mp: MountedPage;
+      rects: NormalizedRect[] | null;
+      obstacles: NormalizedRect[];
+      width: number;
+      height: number;
+      scale: number;
+      lineEm: number;
+      sliceKey?: string;
+    }> = [];
+
+    for (const mp of registry.mounted.values()) {
+      const rect = getPageFrameBounds(mp.textLayer, mp.pageElement);
+      const slice = byPage.get(mp.page);
+      const scaleAttr = Number(mp.textLayer.style.getPropertyValue("--total-scale-factor"));
+      const scale = Number.isFinite(scaleAttr) && scaleAttr > 0 ? scaleAttr : Math.max(0.5, rect.width / 612);
+      const lineEm = mp.layout.medianEm * rect.height;
+      const cached = rectSliceCache.get(mp.page);
+      jobs.push({
+        mp,
+        rects: slice ? slice.rects : null,
+        obstacles: slice?.obstacles ?? [],
+        width: rect.width,
+        height: rect.height,
+        scale,
+        lineEm,
+        sliceKey: slice ? cached?.key : undefined,
+      });
+    }
+
+    for (const job of jobs) {
+      job.mp.overlay?.paint(
+        job.rects,
+        { width: job.width, height: job.height, scale: job.scale, lineEm: job.lineEm },
+        job.obstacles,
+        job.sliceKey,
+      );
+    }
+
+    return scrollerRect;
+  };
+
+  const readNativeCarets = (native: Selection): { anchor: DocCaret; focus: DocCaret } | null => {
+    const at = (node: Node | null, offset: number): DocCaret | null => {
+      const base = node && registry.textNodeToCaretBase.get(node as Text);
+      return base ? { ...base, offset } : null;
+    };
+    const anchor = at(native.anchorNode, native.anchorOffset);
+    const focus = at(native.focusNode, native.focusOffset);
+    return anchor && focus ? { anchor, focus } : null;
+  };
+
+  /** Sync real browser Selection to mounted DOM slice so native Cmd+C & context menu work. */
+  const syncNativeSelection = (selection: DocumentSelection | null) => {
+    syncedCarets = null;
+    const native = doc.getSelection();
+    if (!native) return;
+
+    if (!selection) {
+      if (ownsCopy && native.rangeCount) {
+        const range = native.getRangeAt(0);
+        if (container.contains(range.commonAncestorContainer)) {
+          native.removeAllRanges();
+        }
+      }
+      setOwning(false);
+      return;
+    }
+
+    let startNode: Text | null = null;
+    let startOffset = 0;
+    let endNode: Text | null = null;
+    let endOffset = 0;
+
+    for (const slice of selection.pages) {
+      const mp = registry.mounted.get(slice.page);
+      if (!mp) continue;
+      if (!startNode) {
+        for (let i = slice.start.runIndex; i <= slice.end.runIndex; i++) {
+          const node = mp.dom.nodesByRun.get(i);
+          if (node?.isConnected) {
+            startNode = node;
+            startOffset = i === slice.start.runIndex ? Math.min(slice.start.offset, node.length) : 0;
+            break;
+          }
+        }
+      }
+      for (let i = slice.end.runIndex; i >= slice.start.runIndex; i--) {
+        const node = mp.dom.nodesByRun.get(i);
+        if (node?.isConnected) {
+          endNode = node;
+          endOffset = i === slice.end.runIndex ? Math.min(slice.end.offset, node.length) : node.length;
+          break;
+        }
+      }
+    }
+
+    if (startNode && endNode) {
+      try {
+        if (compareCarets(selection.anchor, selection.focus) <= 0) {
+          native.setBaseAndExtent(startNode, startOffset, endNode, endOffset);
+        } else {
+          native.setBaseAndExtent(endNode, endOffset, startNode, startOffset);
+        }
+        // Read back: the browser may have normalized the boundary points
+        syncedCarets = readNativeCarets(native);
+      } catch {
+        // Ignore detached-node race
+      }
+    }
+    setOwning(true);
+  };
+
+  /** Load and cache a page that was never mounted. Resolves to false when it is unavailable. */
+  const loadLayout = async (page: number, pinned: { startPage: number; endPage: number } | null): Promise<boolean> => {
+    const epoch = documentEpoch;
+    try {
+      const loaded = await loadPageLayout?.(page);
+      if (destroyed || epoch !== documentEpoch) return false;
+      // The page may have mounted meanwhile; its measured layout is the one carets refer to
+      if (loaded && !registry.getLayout(page)) registry.cacheLayout(loaded, pinned);
+    } catch {
+      // Reported as unavailable below
+    }
+    return !destroyed && registry.getLayout(page) !== null;
+  };
+
+  /** Preload any unvisited virtualized pages in the background once a selection completes. */
+  const preloadIncompletePages = (selection: DocumentSelection) => {
+    if (!selection.incompletePages.length || !loadPageLayout) return;
+    const gen = ++preloadGen;
+    const { anchor, focus, granularity } = selection;
+    const queue = [...selection.incompletePages];
+    const pinned = { startPage: selection.start.page, endPage: selection.end.page };
+
+    const worker = async () => {
+      while (queue.length && !destroyed && gen === preloadGen) await loadLayout(queue.shift()!, pinned);
+    };
+    void Promise.all(Array.from({ length: MAX_PARALLEL_LOADS }, worker)).then(() => {
+      if (destroyed || gen !== preloadGen || !current) return;
+      if (!caretEquals(current.anchor, anchor) || !caretEquals(current.focus, focus)) return;
+      const refreshed = buildDocumentSelection(anchor, focus, granularity, false);
+      if (refreshed) {
+        current = refreshed;
+        lastCommittedSig = selectionSignature(refreshed);
+        onChange?.(refreshed);
+      }
+    });
+  };
+
+  const selectionSignature = (sel: DocumentSelection | null): string => {
+    if (!sel) return "";
+    return `${sel.anchor.page}:${sel.anchor.runIndex}:${sel.anchor.offset}-${sel.focus.page}:${sel.focus.runIndex}:${sel.focus.offset}:${sel.isDragging ? 1 : 0}:${sel.incompletePages.length}`;
+  };
+
+  const cancelSettle = () => {
+    if (settleTimer !== null) view.clearTimeout(settleTimer);
+    settleTimer = null;
+  };
+
+  /** Touch handles report no "released" event, so a quiet period stands in for it. */
+  const scheduleSettle = () => {
+    cancelSettle();
+    settleTimer = view.setTimeout(() => {
+      settleTimer = null;
+      if (destroyed || gesture || !current) return;
+      preloadIncompletePages(current);
+      onComplete?.(current);
+    }, TOUCH_SETTLE_MS);
+  };
+
+  const commit = (next: DocumentSelection | null, emitComplete = false): DOMRect => {
+    cancelSettle();
+    edgeGen++;
+    goalX = null;
+    const sig = selectionSignature(next);
+    const wasNonEmpty = current !== null;
+    if (sig === lastCommittedSig && !emitComplete) {
+      return scroller.getBoundingClientRect();
+    }
+    lastCommittedSig = sig;
+    current = next;
+    if (next) collapsedCaret = next.focus;
+
+    const scrollerRect = paintOverlays(next);
+    if (!next?.isDragging) {
+      syncNativeSelection(next);
+      if (next && emitComplete) preloadIncompletePages(next);
+    }
+    onChange?.(next);
+    if (emitComplete) onComplete?.(next);
+    if (wasNonEmpty && !next) onClear?.();
+    return scrollerRect;
+  };
+
+  const applyGranularity = (g: GestureState, rawFocus: DocCaret): { anchor: DocCaret; focus: DocCaret } => {
+    if (g.granularity === "char" || !g.anchorRange) {
+      return { anchor: g.anchor!, focus: rawFocus };
+    }
+    const focusLayout = registry.getLayout(rawFocus.page);
+    if (!focusLayout) return { anchor: g.anchor!, focus: rawFocus };
+
+    const focusExpanded =
+      g.granularity === "word"
+        ? expandCaretToWord(focusLayout, rawFocus)
+        : g.granularity === "line"
+          ? expandCaretToLine(focusLayout, rawFocus)
+          : expandCaretToParagraph(focusLayout, rawFocus);
+
+    if (compareCarets(focusExpanded.start, g.anchorRange.start) < 0) {
+      return { anchor: g.anchorRange.end, focus: focusExpanded.start };
+    }
+    return { anchor: g.anchorRange.start, focus: focusExpanded.end };
+  };
+
+  const updateGestureFrame = (allowAutoscroll: boolean, now = performance.now()) => {
+    rafId = null;
+    if (!gesture) return;
+    const g = gesture;
+    const dt = lastFrameTs > 0 ? now - lastFrameTs : 16.667;
+    lastFrameTs = now;
+
+    if (g.pendingMargin && g.moved && !g.anchor) {
+      const startHit = registry.resolveClientPoint(g.startClient);
+      if (startHit) {
+        g.anchor = startHit.caret;
+        g.preferredBlockByPage.set(startHit.page, startHit.blockId);
+        g.previousLineByPage.set(startHit.page, startHit.lineId);
+        g.pendingMargin = false;
+      }
+    }
+
+    let scrollerRect: DOMRect | undefined;
+    if (g.anchor) {
+      const hit = registry.resolveClientPoint(g.client, g.preferredBlockByPage, g.previousLineByPage);
+      if (hit) {
+        g.preferredBlockByPage.set(hit.page, hit.blockId);
+        g.previousLineByPage.set(hit.page, hit.lineId);
+        g.rawFocus = hit.caret;
+        const { anchor, focus } = applyGranularity(g, hit.caret);
+        g.focus = focus;
+        const next = buildDocumentSelection(anchor, focus, g.granularity, true);
+        scrollerRect = commit(next, false);
+      }
+    }
+
+    if (allowAutoscroll && g.moved && g.anchor && stepEdgeAutoscroll(scroller, view, g.client, dt, scrollerRect, undefined, scrollRemainder)) {
+      rafId = view.requestAnimationFrame((ts) => updateGestureFrame(true, ts));
+    }
+  };
+
+  const scheduleFrame = () => {
+    if (rafId === null) {
+      rafId = view.requestAnimationFrame((ts) => updateGestureFrame(true, ts));
+    }
+  };
+
+  const cancelFrame = () => {
+    if (rafId !== null) {
+      view.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastFrameTs = 0;
+    scrollRemainder.x = 0;
+    scrollRemainder.y = 0;
+  };
+
+  /** Captured lazily: an eager capture would retarget the click of a plain press and break links. */
+  const captureForDrag = (g: GestureState) => {
+    try {
+      container.setPointerCapture(g.pointerId);
+      g.capturedPointer = true;
+    } catch {
+      // Synthetic events or unsupported environments
+    }
+  };
+
+  /** Swallow the click that follows this pointerup, so a drag over link text does not navigate. */
+  const suppressNextClick = () => {
+    const onClick = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    view.addEventListener("click", onClick, { capture: true, once: true, signal });
+    view.setTimeout(() => view.removeEventListener("click", onClick, true), 0);
+  };
+
+  const releaseCapture = (g: GestureState) => {
+    if (g.capturedPointer) {
+      try {
+        container.releasePointerCapture(g.pointerId);
+      } catch {
+        // Ignore if already released
+      }
+      g.capturedPointer = false;
+    }
+  };
+
+  const finishGesture = (emitComplete = true) => {
+    cancelFrame();
+    if (!gesture) return;
+    const g = gesture;
+    releaseCapture(g);
+    lastGestureDragged = g.moved;
+    gesture = null;
+
+    if (!g.anchor || !g.focus || caretEquals(g.anchor, g.focus)) {
+      collapsedCaret = g.anchor;
+      if (g.granularity === "char" && !g.shift) {
+        commit(null, emitComplete);
+      }
+      return;
+    }
+
+    const pair = g.moved && g.rawFocus ? applyGranularity(g, g.rawFocus) : { anchor: g.anchor, focus: g.focus };
+    const finalized = buildDocumentSelection(pair.anchor, pair.focus, g.granularity, false);
+    commit(finalized, emitComplete);
+  };
+
+  // --- Event handlers ---
+
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (shouldIgnoreTarget?.(event.target) || isEditableNode(event.target)) return;
+    if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR)) return;
+    if (!registry.isInsideMountedPage(event.target)) return;
+    // Suppress native text-selection & HTML5 text-drag reliably on mousedown!
+    event.preventDefault();
+  };
+
+  const onDragStart = (event: DragEvent) => {
+    if (gesture || ownsCopy) event.preventDefault();
+  };
+
+  const onSelectStart = (event: Event) => {
+    if (gesture) event.preventDefault();
+  };
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.defaultPrevented) return;
+    if (shouldIgnoreTarget?.(event.target) || isEditableNode(event.target)) return;
+    if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR)) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    // Ignore clicks on native scrollbar tracks/thumbs
+    if (
+      event.target === scroller &&
+      (event.offsetX >= scroller.clientWidth || event.offsetY >= scroller.clientHeight)
+    ) {
+      return;
+    }
+
+    if (!registry.isInsideMountedPage(event.target)) {
+      if (current && !event.shiftKey && container.contains(event.target as Node)) {
+        collapsedCaret = null;
+        commit(null, true);
+      }
+      return;
+    }
+
+    const point: Point = { x: event.clientX, y: event.clientY };
+    const now = performance.now();
+
+    // Touch: let the OS drive native long-press handles + magnifier and reconcile via `selectionchange`!
+    if (event.pointerType === "touch") {
+      touchTap =
+        enableTouch && current && event.isPrimary !== false
+          ? { pointerId: event.pointerId, start: point, time: now, sig: lastCommittedSig }
+          : null;
+      return;
+    }
+
+    const isStreak =
+      !lastGestureDragged &&
+      now - lastClickTime <= 420 &&
+      Math.hypot(point.x - lastClickPoint.x, point.y - lastClickPoint.y) <= 8;
+    clickCount = isStreak ? Math.min(4, clickCount + 1) : 1;
+    lastClickTime = now;
+    lastClickPoint = point;
+    lastGestureDragged = false;
+
+    const hit = registry.resolveClientPoint(point);
+
+    event.preventDefault();
+    if (container.tabIndex < 0) {
+      // Focusable only so copy and arrow keys reach it. Browsers would ring the whole viewer on every press.
+      container.tabIndex = -1;
+      container.style.outline = "none";
+    }
+    container.focus({ preventScroll: true });
+
+    const press = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startClient: point,
+      client: point,
+      moved: false,
+      capturedPointer: false,
+      startedOnLink: event.target instanceof Element && event.target.closest(LINK_SELECTOR) !== null,
+    };
+
+    // Shift+click extends from existing selection or collapsed caret (even when clicking in margin!)
+    const shiftBase = current ?? (collapsedCaret ? { anchor: collapsedCaret, start: collapsedCaret, end: collapsedCaret } : null);
+    if (event.shiftKey && shiftBase && hit) {
+      let anchor = shiftBase.anchor;
+      if (isMacPlatform(doc) && current) {
+        const cmpStart = compareCarets(hit.caret, current.start);
+        const cmpEnd = compareCarets(hit.caret, current.end);
+        if (cmpStart < 0) anchor = current.end;
+        else if (cmpEnd > 0) anchor = current.start;
+        else {
+          const distStart =
+            Math.abs(hit.caret.page - current.start.page) * 1000 +
+            Math.abs(hit.caret.runIndex - current.start.runIndex);
+          const distEnd =
+            Math.abs(current.end.page - hit.caret.page) * 1000 +
+            Math.abs(current.end.runIndex - hit.caret.runIndex);
+          anchor = distStart <= distEnd ? current.end : current.start;
+        }
+      }
+      gesture = {
+        ...press,
+        anchor,
+        rawFocus: hit.caret,
+        focus: hit.caret,
+        granularity: "char",
+        anchorRange: null,
+        preferredBlockByPage: new Map([[hit.page, hit.blockId]]),
+        previousLineByPage: new Map([[hit.page, hit.lineId]]),
+        pendingMargin: false,
+        shift: true,
+      };
+      const extended = buildDocumentSelection(anchor, hit.caret, "char", true);
+      commit(extended, false);
+      return;
+    }
+
+    const nearThresholdPx = hit ? Math.max(14, hit.emPx * 1.15) : 14;
+    const isNearText = Boolean(hit && (hit.directHit || hit.distancePx <= nearThresholdPx));
+
+    if (!hit || !isNearText) {
+      collapsedCaret = null;
+      commit(null, false);
+      gesture = {
+        ...press,
+        anchor: null,
+        rawFocus: null,
+        focus: null,
+        granularity: "char",
+        anchorRange: null,
+        preferredBlockByPage: new Map(),
+        previousLineByPage: new Map(),
+        pendingMargin: true,
+        shift: false,
+      };
+      return;
+    }
+
+    const granularity: SelectionGranularity =
+      clickCount === 2 ? "word" : clickCount === 3 ? "line" : clickCount >= 4 ? "block" : "char";
+
+    const layout = registry.getLayout(hit.page)!;
+    let anchor = hit.caret;
+    let focus = hit.caret;
+    let anchorRange: { start: DocCaret; end: DocCaret } | null = null;
+
+    if (granularity === "word") {
+      anchorRange = expandCaretToWord(layout, hit.caret);
+      anchor = anchorRange.start;
+      focus = anchorRange.end;
+    } else if (granularity === "line") {
+      anchorRange = expandCaretToLine(layout, hit.caret);
+      anchor = anchorRange.start;
+      focus = anchorRange.end;
+    } else if (granularity === "block") {
+      anchorRange = expandCaretToParagraph(layout, hit.caret);
+      anchor = anchorRange.start;
+      focus = anchorRange.end;
+    }
+
+    collapsedCaret = hit.caret;
+    gesture = {
+      ...press,
+      anchor,
+      rawFocus: hit.caret,
+      focus,
+      granularity,
+      anchorRange,
+      preferredBlockByPage: new Map([[hit.page, hit.blockId]]),
+      previousLineByPage: new Map([[hit.page, hit.lineId]]),
+      pendingMargin: false,
+      shift: false,
+    };
+
+    if (granularity !== "char") {
+      const immediate = buildDocumentSelection(anchor, focus, granularity, true);
+      commit(immediate, false);
+      return;
+    }
+    if (current) commit(null, false);
+    // Reading the page back takes longer than a frame. Do it now, while nothing is moving yet.
+    const { canvas, pageSize } = measurePage(layout);
+    if (canvas) getVectorInkMask(canvas, pageSize, layout);
+  };
+
+  const onPointerMove = (event: PointerEvent) => {
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    if (event.pointerType === "mouse" && !(event.buttons & 1)) {
+      finishGesture(true);
+      return;
+    }
+    gesture.client = { x: event.clientX, y: event.clientY };
+    if (
+      !gesture.moved &&
+      Math.hypot(event.clientX - gesture.startClient.x, event.clientY - gesture.startClient.y) >= DRAG_THRESHOLD_PX
+    ) {
+      gesture.moved = true;
+      captureForDrag(gesture);
+    }
+    if (gesture.moved) scheduleFrame();
+  };
+
+  const onPointerUp = (event: PointerEvent) => {
+    if (touchTap && event.pointerId === touchTap.pointerId) {
+      const { start, time, sig } = touchTap;
+      touchTap = null;
+      const still = Math.hypot(event.clientX - start.x, event.clientY - start.y) <= TAP_MAX_MOVE_PX;
+      // A changed signature means this touch adjusted the selection rather than tapping it away
+      if (current && still && performance.now() - time <= TAP_MAX_MS && sig === lastCommittedSig) {
+        collapsedCaret = null;
+        commit(null, true);
+      }
+      return;
+    }
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    gesture.client = { x: event.clientX, y: event.clientY };
+    if (gesture.moved) {
+      cancelFrame();
+      updateGestureFrame(false);
+      if (gesture.startedOnLink) suppressNextClick();
+    }
+    finishGesture(true);
+  };
+
+  const onPointerCancel = (event: PointerEvent) => {
+    if (touchTap?.pointerId === event.pointerId) touchTap = null;
+    if (gesture && event.pointerId === gesture.pointerId) {
+      finishGesture(true);
+    }
+  };
+
+  const onScroll = () => {
+    if (gesture?.moved) scheduleFrame();
+  };
+
+  /** Reconcile native touch selection handles back into geometric state & clear `ownsCopy` when selection leaves. */
+  const onSelectionChange = () => {
+    if (gesture) return;
+    const native = doc.getSelection();
+    if (!native || native.isCollapsed || !native.rangeCount) return;
+    const range = native.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer)) {
+      setOwning(false);
+      return;
+    }
+    if (!enableTouch) return;
+    const carets = readNativeCarets(native);
+    if (!carets) return;
+
+    // Compare in reading order: DOM order differs from it when a PDF interleaves its columns
+    const { start, end } = orderCarets(carets.anchor, carets.focus);
+    const isOwnSync =
+      syncedCarets !== null &&
+      caretEquals(syncedCarets.anchor, carets.anchor) &&
+      caretEquals(syncedCarets.focus, carets.focus);
+    if (isOwnSync || (current && caretEquals(current.start, start) && caretEquals(current.end, end))) {
+      if (settleTimer !== null) scheduleSettle();
+      return;
+    }
+
+    const reconciled = buildDocumentSelection(carets.anchor, carets.focus, "char", false);
+    if (!reconciled) return;
+    syncedCarets = null;
+    edgeGen++;
+    goalX = null;
+    lastCommittedSig = selectionSignature(reconciled);
+    current = reconciled;
+    collapsedCaret = reconciled.focus;
+    paintOverlays(reconciled);
+    setOwning(true);
+    scheduleSettle();
+    onChange?.(reconciled);
+  };
+
+  const onCopy = (event: ClipboardEvent) => {
+    if (event.defaultPrevented || !current || !current.text) return;
+    // Never hijack copy inside ANY editable input/textarea/contenteditable (inside or outside container!)
+    if (isEditableNode(event.target) || isEditableNode(doc.activeElement)) return;
+
+    const native = doc.getSelection();
+    if (
+      native &&
+      !native.isCollapsed &&
+      native.rangeCount &&
+      !container.contains(native.getRangeAt(0).commonAncestorContainer)
+    ) {
+      return;
+    }
+
+    const active = doc.activeElement;
+    const inContainer =
+      Boolean(active && container.contains(active)) ||
+      Boolean(native?.rangeCount && container.contains(native.getRangeAt(0).commonAncestorContainer)) ||
+      ownsCopy;
+    if (!inContainer) return;
+
+    event.preventDefault();
+    // PDF.js's TextLayerBuilder has its own copy handler that would overwrite this
+    event.stopPropagation();
+    event.clipboardData?.setData("text/plain", current.text);
+  };
+
+  const keyboardContext: KeyboardContext = {
+    isMac: isMacPlatform(doc),
+    getLayout: (page) => registry.getLayout(page),
+    getLive: (page) => {
+      const mp = registry.mounted.get(page);
+      return mp ? { dom: mp.dom, bounds: getPageFrameBounds(mp.textLayer, mp.pageElement) } : null;
+    },
+  };
+
+  const revealCaret = (caret: DocCaret) => {
+    const mp = registry.mounted.get(caret.page);
+    if (!mp) return;
+    const frame = getPageFrameBounds(mp.textLayer, mp.pageElement);
+    const logical = caretRect(mp.layout, caret, mp.dom, frame);
+    if (!logical) return;
+    const box = rotateRectToScreen(logical, mp.layout.mainRotation);
+    const port = scroller.getBoundingClientRect();
+    const { dx, dy } = scrollDeltaToReveal(
+      {
+        left: frame.left + box.x * frame.width,
+        right: frame.left + rectRight(box) * frame.width,
+        top: frame.top + box.y * frame.height,
+        bottom: frame.top + rectBottom(box) * frame.height,
+      },
+      {
+        left: Math.max(0, port.left),
+        right: Math.min(view.innerWidth, port.left + scroller.clientWidth),
+        top: Math.max(0, port.top),
+        bottom: Math.min(view.innerHeight, port.top + scroller.clientHeight),
+      },
+      REVEAL_MARGIN_PX,
+    );
+    if (dx) scroller.scrollLeft += dx;
+    if (dy) scroller.scrollTop += dy;
+  };
+
+  const extendFocus = (focus: DocCaret, emitComplete = true) => {
+    const anchor = current?.anchor ?? collapsedCaret;
+    if (!anchor) return;
+    collapsedCaret = focus;
+    // Allow collapsing cleanly to zero and continuing through the anchor!
+    commit(caretEquals(anchor, focus) ? null : buildDocumentSelection(anchor, focus, "char", false), emitComplete);
+    revealCaret(focus);
+  };
+
+  /** Outermost caret among known pages, plus the edge page still to be loaded when `pageCount` reveals one. */
+  const findDocumentEdge = (edge: DocumentEdge): { caret: DocCaret | null; missingPage: number | null } => {
+    const caretOn = (page: number): DocCaret | null => {
+      const layout = registry.getLayout(page);
+      if (!layout) return null;
+      return edge === "start" ? pageStartCaret(layout) : pageEndCaret(layout);
+    };
+    let missingPage: number | null = null;
+    // Read here rather than up front so `pageCount` may be a getter
+    const total = loadPageLayout ? Math.floor(options.pageCount ?? 0) : 0;
+    for (let i = 0; i < total; i++) {
+      const page = edge === "start" ? i + 1 : total - i;
+      const caret = caretOn(page);
+      if (caret) return { caret, missingPage };
+      if (!registry.getLayout(page)) {
+        missingPage = page;
+        break;
+      }
+    }
+    const pages = registry.allKnownPages();
+    if (edge === "end") pages.reverse();
+    for (const page of pages) {
+      const caret = caretOn(page);
+      if (caret) return { caret, missingPage };
+    }
+    return { caret: null, missingPage };
+  };
+
+  /** Apply the edges known now, then again (`final`) once unvisited edge pages have loaded. */
+  const applyDocumentEdges = (
+    edges: DocumentEdge[],
+    apply: (carets: Array<DocCaret | null>, final: boolean) => void,
+  ) => {
+    const found = edges.map(findDocumentEdge);
+    const carets = found.map((e) => e.caret);
+    const missing = found.flatMap((e) => (e.missingPage === null ? [] : [e.missingPage]));
+    apply(carets, missing.length === 0);
+    if (!missing.length || destroyed) return;
+
+    const gen = ++edgeGen;
+    const pinned = { startPage: 1, endPage: Math.max(...missing, ...registry.allKnownPages()) };
+    void Promise.all([...new Set(missing)].map((page) => loadLayout(page, pinned))).then((loaded) => {
+      if (destroyed || gen !== edgeGen) return;
+      // A loaded edge page may be blank, in which case the search moves one page inwards
+      if (loaded.every(Boolean)) applyDocumentEdges(edges, apply);
+      else apply(carets, true);
+    });
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    // Never steal Escape, Cmd+A, or Shift+Arrow from inputs/editors inside or outside the container!
+    if (isEditableNode(event.target) || isEditableNode(doc.activeElement)) return;
+
+    const active = doc.activeElement;
+    const focusedInside = Boolean(active && container.contains(active));
+
+    if (event.key === "Escape") {
+      if (gesture || (focusedInside && current)) {
+        cancelFrame();
+        if (gesture) releaseCapture(gesture);
+        gesture = null;
+        collapsedCaret = null;
+        commit(null, true);
+        event.preventDefault();
+      }
+      return;
+    }
+
+    if (!focusedInside) return;
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selectAll();
+      return;
+    }
+
+    if (!event.shiftKey) return;
+    const focus = current?.focus ?? collapsedCaret;
+    if (!focus) return;
+    const target = resolveExtendKey(event, focus, goalX, keyboardContext);
+    if (!target) return;
+    event.preventDefault();
+
+    if (target.kind === "document") {
+      const { edge } = target;
+      applyDocumentEdges([edge], ([caret], final) => {
+        if (!caret) return;
+        extendFocus(caret, final);
+        if (!registry.mounted.has(caret.page)) scroller.scrollTop = edge === "start" ? 0 : scroller.scrollHeight;
+      });
+      return;
+    }
+    if (!caretEquals(target.focus, focus)) extendFocus(target.focus);
+    goalX = target.goalX;
+  };
+
+  const onBlur = () => {
+    if (gesture) finishGesture(true);
+  };
+
+  container.addEventListener("mousedown", onMouseDown, { signal });
+  container.addEventListener("dragstart", onDragStart, { signal });
+  container.addEventListener("selectstart", onSelectStart, { signal });
+  container.addEventListener("pointerdown", onPointerDown, { signal });
+  scroller.addEventListener("scroll", onScroll, { passive: true, signal });
+  doc.addEventListener("pointermove", onPointerMove, { signal });
+  doc.addEventListener("pointerup", onPointerUp, { signal });
+  doc.addEventListener("pointercancel", onPointerCancel, { signal });
+  doc.addEventListener("selectionchange", onSelectionChange, { signal });
+  doc.addEventListener("copy", onCopy, { capture: true, signal });
+  doc.addEventListener("keydown", onKeyDown, { signal });
+  view.addEventListener("blur", onBlur, { signal });
+
+  // --- Public API ---
+
+  const unregisterPage = (page: number) => {
+    pendingMounts.get(page)?.();
+    registry.unregister(page);
+  };
+
+  /** Returns null while the page has no size. */
+  const mountPage = (handle: RegisteredPageHandle): (() => void) | null => {
+    const prevLayout = registry.getLayout(handle.page);
+    const res = registry.register(handle, pinnedRange());
+    if (!res) return null;
+    const { layout } = res.entry;
+    rectSliceCache.delete(handle.page);
+
+    // Remap ALL gesture carets and clear stale line/block affinities for this page on zoom/re-render
+    if (gesture) {
+      if (gesture.anchor?.page === handle.page) gesture.anchor = registry.remapCaret(gesture.anchor, layout, prevLayout);
+      if (gesture.focus?.page === handle.page) gesture.focus = registry.remapCaret(gesture.focus, layout, prevLayout);
+      if (gesture.rawFocus?.page === handle.page) gesture.rawFocus = registry.remapCaret(gesture.rawFocus, layout, prevLayout);
+      if (gesture.anchorRange?.start.page === handle.page) {
+        gesture.anchorRange = {
+          start: registry.remapCaret(gesture.anchorRange.start, layout, prevLayout),
+          end: registry.remapCaret(gesture.anchorRange.end, layout, prevLayout),
+        };
+      }
+      gesture.preferredBlockByPage.delete(handle.page);
+      gesture.previousLineByPage.delete(handle.page);
+    }
+
+    if (collapsedCaret?.page === handle.page) {
+      collapsedCaret = registry.remapCaret(collapsedCaret, layout, prevLayout);
+    }
+
+    if (current && handle.page >= current.start.page && handle.page <= current.end.page) {
+      const nextAnchor = current.anchor.page === handle.page ? registry.remapCaret(current.anchor, layout, prevLayout) : current.anchor;
+      const nextFocus = current.focus.page === handle.page ? registry.remapCaret(current.focus, layout, prevLayout) : current.focus;
+      const refreshed = buildDocumentSelection(nextAnchor, nextFocus, current.granularity, current.isDragging);
+      current = refreshed;
+      lastCommittedSig = selectionSignature(refreshed);
+      paintOverlays(refreshed);
+      onChange?.(refreshed);
+    }
+
+    if (gesture?.moved) scheduleFrame();
+    return res.dispose;
+  };
+
+  const registerPage = (handle: RegisteredPageHandle): (() => void) => {
+    pendingMounts.get(handle.page)?.();
+    let dispose = mountPage(handle);
+    if (dispose) return dispose;
+
+    // Hidden (display: none) pages measure 0x0; mount once they gain a size
+    if (typeof view.ResizeObserver !== "function") return () => {};
+    const observer = new view.ResizeObserver(() => {
+      if (pendingMounts.get(handle.page) !== cancel) return;
+      dispose = mountPage(handle);
+      if (dispose) cancel();
+    });
+    const cancel = () => {
+      observer.disconnect();
+      if (pendingMounts.get(handle.page) === cancel) pendingMounts.delete(handle.page);
+    };
+    pendingMounts.set(handle.page, cancel);
+    observer.observe(handle.textLayer);
+    observer.observe(handle.pageElement);
+    return () => {
+      cancel();
+      dispose?.();
+    };
+  };
+
+  const setSelection = (anchor: DocCaret, focus: DocCaret) => {
+    const anchorLayout = registry.getLayout(anchor.page);
+    const focusLayout = registry.getLayout(focus.page);
+    const mappedAnchor = anchorLayout ? registry.remapCaret(anchor, anchorLayout) : anchor;
+    const mappedFocus = focusLayout ? registry.remapCaret(focus, focusLayout) : focus;
+    commit(buildDocumentSelection(mappedAnchor, mappedFocus, "char", false), true);
+  };
+
+  const selectAll = () => {
+    applyDocumentEdges(["start", "end"], ([first, last], final) => {
+      if (first && last) commit(buildDocumentSelection(first, last, "char", false), final);
+    });
+  };
+
+  const clear = () => {
+    cancelFrame();
+    preloadGen++;
+    if (gesture) releaseCapture(gesture);
+    gesture = null;
+    touchTap = null;
+    collapsedCaret = null;
+    commit(null, true);
+  };
+
+  const reset = () => {
+    documentEpoch++;
+    clear();
+    for (const cancel of [...pendingMounts.values()]) cancel();
+    registry.destroy();
+    rectSliceCache.clear();
+  };
+
+  const destroy = () => {
+    destroyed = true;
+    preloadGen++;
+    cancelFrame();
+    cancelSettle();
+    for (const cancel of [...pendingMounts.values()]) cancel();
+    if (gesture) releaseCapture(gesture);
+    abort.abort();
+    setOwning(false);
+    registry.destroy();
+    rectSliceCache.clear();
+    current = null;
+    collapsedCaret = null;
+    gesture = null;
+    touchTap = null;
+    syncedCarets = null;
+  };
+
+  return {
+    registerPage,
+    unregisterPage,
+    getSelection: () => current,
+    setSelection,
+    selectAll,
+    clear,
+    reset,
+    getPageLayout: (page) => registry.getLayout(page),
+    destroy,
+  };
+}

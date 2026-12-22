@@ -1,0 +1,14 @@
+node_modules/
+dist/
+packages/*/dist/
+.DS_Store
+*.log
+*.tsbuildinfo
+.env
+.env.*
+test-results/
+playwright-report/
+# copied from the root by prepack
+packages/core/README.md
+packages/core/LICENSE
+*.aux

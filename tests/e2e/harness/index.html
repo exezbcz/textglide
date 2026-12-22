@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>textglide e2e harness</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #ddd; }
+      #scroller { height: 100vh; overflow: auto; position: relative; }
+      #stack { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px 0; width: max-content; min-width: 100%; }
+      .page { position: relative; flex: none; background: #fff; overflow: hidden; }
+      .page canvas { display: block; }
+      .annotationLayer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+      .annotationLayer section { position: absolute; pointer-events: auto; }
+      .annotationLayer section a { position: absolute; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <textarea id="paste" aria-label="Paste target" style="position: fixed; right: 4px; top: 4px; width: 60px; height: 24px; z-index: 9"></textarea>
+    <div id="scroller"><div id="stack"></div></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

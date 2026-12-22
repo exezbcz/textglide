@@ -1,0 +1,57 @@
+{
+  "name": "textglide",
+  "version": "0.1.0",
+  "description": "Clean text selection for PDF.js: one rounded shape around text, columns and equations, and text that copies as paragraphs. No dependencies.",
+  "license": "MIT",
+  "author": {
+    "name": "Ondřej Pulc",
+    "url": "https://ondrejpulc.com"
+  },
+  "homepage": "https://ondrejpulc.com/textglide",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exezbcz/textglide.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/exezbcz/textglide/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./styles.css": "./src/styles.css"
+  },
+  "files": [
+    "dist",
+    "src/styles.css",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "pdf",
+    "pdfjs",
+    "pdfjs-dist",
+    "text-selection",
+    "highlight",
+    "svg",
+    "latex",
+    "multi-page",
+    "columns"
+  ],
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "prepack": "npm run build && node -e \"for (const f of ['README.md','LICENSE']) fs.copyFileSync('../../'+f, f)\""
+  }
+}

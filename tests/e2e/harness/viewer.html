@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>textglide on the stock PDF.js viewer</title>
+    <style>
+      body { margin: 0; }
+      #container { position: absolute; inset: 0 0 60px; overflow: auto; }
+      #paste { position: fixed; bottom: 0; left: 0; width: 600px; height: 50px; }
+    </style>
+  </head>
+  <body>
+    <div id="container"><div id="viewer" class="pdfViewer"></div></div>
+    <textarea id="paste"></textarea>
+    <script type="module" src="./viewer.ts"></script>
+  </body>
+</html>

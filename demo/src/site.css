@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@import "textglide/styles.css";
+
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/GeistSans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/*
+ * TUFFUI tokens (https://tuffui.com, MIT, see ui/LICENSE-TUFFUI.txt).
+ * Depth without borders or shadows: a `shell` holds white `panel`s, and layers separate by background alone.
+ * --surface is also the background of the recorded clips, so they sit in a shell without an edge.
+ */
+:root {
+  --background: #fafafa;
+  --foreground: #242424;
+  --surface: #f3f3f5;
+  --surface-inset: #ffffff;
+  --border: rgb(0 0 0 / 0.07);
+  --muted-foreground: #6e6e73;
+  --hairline: rgb(0 0 0 / 0.045);
+  --segment-edge: rgb(0 0 0 / 0.12);
+  --brand: #0060ff;
+  --positive: #1f9d57;
+  --button: linear-gradient(0deg, #fff 0%, #e6e6e6 100%);
+  --button-hover: linear-gradient(0deg, #fff 0%, #eeeeee 100%);
+  --button-edge: rgb(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+@theme inline {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-inset: var(--surface-inset);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-brand: var(--brand);
+  --color-positive: var(--positive);
+  --ease-ui-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@utility shell {
+  border-radius: 20px;
+  background: var(--surface);
+  padding: 4px;
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+@utility panel {
+  border-radius: 16px;
+  background: var(--surface-inset);
+}
+@utility button {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 99px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  background-image: var(--button);
+  box-shadow: 0 0 0 1px var(--button-edge);
+  transition: scale 0.15s var(--ease-ui-out);
+  &:hover { background-image: var(--button-hover); }
+  &:active { scale: 0.97; }
+}
+@utility button-quiet {
+  display: inline-flex;
+  height: 28px;
+  flex-shrink: 0;
+  cursor: pointer;
+  align-items: center;
+  gap: 6px;
+  border-radius: 99px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: color-mix(in oklab, var(--foreground) 70%, transparent);
+  transition: background 0.15s, color 0.15s;
+  &:hover { background: rgb(0 0 0 / 0.05); color: var(--foreground); }
+}
+@utility prose-quiet {
+  max-width: 34rem;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+  text-wrap: pretty;
+  & + & { margin-top: 0.75rem; }
+}
+
+@layer base {
+  * { border-color: var(--border); scrollbar-width: thin; scrollbar-color: rgb(0 0 0 / 0.18) transparent; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-weight: 500; text-wrap: balance; }
+  h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.025em; }
+  h3 { font-size: 16px; line-height: 1.4; letter-spacing: -0.01em; }
+  button { cursor: pointer; }
+  a.link { color: var(--foreground); text-decoration: underline; text-decoration-color: rgb(0 0 0 / 0.25); text-underline-offset: 3px; }
+  a.link:hover { text-decoration-color: currentColor; }
+  ::selection { background: rgb(0 96 255 / 0.25); }
+  :focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 60%, transparent); outline-offset: 2px; }
+}
+
+/* Both sides use the same blue, so the only difference is the shape. */
+.pane {
+  --textglide-color: var(--brand);
+  --textglide-opacity: 0.25;
+}
+.pane .textLayer ::selection { background: rgb(0 96 255 / 0.25); }
+.pane .textLayer br::selection { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}

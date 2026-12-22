@@ -1,0 +1,29 @@
+% Original text, written for the textglide site and column video. Compile: pdflatex columns.tex
+\documentclass[10pt,twocolumn]{article}
+\usepackage[paperwidth=292pt,paperheight=356pt,left=18pt,right=18pt,top=21pt,bottom=30pt,columnsep=22pt,footskip=15pt]{geometry}
+\usepackage[T1]{fontenc}\usepackage{lmodern}
+\setlength{\parindent}{8pt}\pagestyle{plain}\setcounter{page}{2}\tolerance=5000\emergencystretch=6pt
+\begin{document}
+\noindent{\bfseries 1\quad Introduction}\par\vspace{3pt}\noindent
+A PDF does not store paragraphs. It stores letters and the place where each one is painted.
+
+Everything a reader sees as a line or a column has to be worked out again from those places.
+
+Browsers were not built for this. A selection follows the order in the file, and that can be any order at all.
+
+When the pointer is over empty space, the browser picks the nearest text, which may be on the other side of the page.
+
+This paper works out the order from the shapes on the page alone.
+\par\vspace{6pt}\noindent{\bfseries 2\quad Method}\par\vspace{3pt}\noindent
+We cut the page along its widest empty bands, first across and then down, until every block is one column of lines.
+
+The pointer is then matched to a line before it is matched to a letter. Space to the right of a short line belongs to that line.
+
+Space between two columns belongs to the column where the drag began.
+\par\vspace{6pt}\noindent{\bfseries 3\quad Results}\par\vspace{3pt}\noindent
+Copied text follows the same order. Line breaks inside a paragraph become spaces.
+
+Words split by a hyphen are joined again, and a new paragraph stays a new paragraph.
+
+A drag that crosses a page keeps its start.
+\end{document}

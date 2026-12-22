@@ -1,0 +1,107 @@
+/*
+ * textglide — minimal stylesheet for PDF.js text layers and unified SVG overlays.
+ * Works with both `[data-pdf-text-layer]` and stock PDF.js `.textLayer`.
+ * Override --textglide-color, --textglide-opacity, and --textglide-bar-color on your viewer container.
+ */
+
+:root {
+  --textglide-color: #1683d8;
+  --textglide-opacity: 0.14;
+  --textglide-bar-color: #1683d8;
+  --textglide-bar-opacity: 0.62;
+}
+
+[data-pdf-text-layer] {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-size: 14px;
+  font-feature-settings: normal;
+  -webkit-touch-callout: none;
+  z-index: 2;
+  cursor: text;
+}
+
+[data-pdf-text-layer] :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+[data-pdf-text-layer] > :not(.markedContent),
+[data-pdf-text-layer] .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --rotate: 0deg;
+  --scale-x: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+[data-pdf-text-layer] .markedContent {
+  display: contents;
+}
+
+:is([data-pdf-text-layer], .textLayer) br::selection {
+  background: transparent;
+}
+
+/*
+ * Hide the browser's own highlight while ours is shown. Switching this on restyles every word on
+ * the page, so it hangs on the container, which changes on release, never in the middle of a drag.
+ */
+[data-textglide-owning="true"] :is([data-pdf-text-layer], .textLayer)::selection,
+[data-textglide-owning="true"] :is([data-pdf-text-layer], .textLayer) ::selection {
+  background: transparent;
+  color: transparent;
+}
+
+/* Unified single-contour SVG overlay */
+.textglide-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 1;
+  mix-blend-mode: multiply;
+}
+
+.textglide-fill {
+  fill: var(--textglide-color);
+  stroke: var(--textglide-color);
+  opacity: var(--textglide-opacity);
+}
+
+.textglide-margin-bar {
+  stroke: var(--textglide-bar-color);
+  opacity: var(--textglide-bar-opacity);
+}
+
+@media (forced-colors: active) {
+  .textglide-overlay {
+    mix-blend-mode: normal;
+  }
+  .textglide-fill {
+    fill: Highlight;
+    stroke: Highlight;
+    opacity: 0.35;
+  }
+  .textglide-margin-bar {
+    stroke: Highlight;
+    opacity: 1;
+  }
+}
