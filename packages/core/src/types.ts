@@ -129,6 +129,10 @@ export type LayoutRun = {
   rtl: boolean;
   /** True for a TeX bracket, radical or operator whose `rect` was moved from its span onto its ink. */
   hanging?: boolean;
+  /** The PDF's own font for this run and the run's width in em, to place its letters exactly. */
+  font?: { name: string; widthEm: number };
+  /** True while `graphemeRects` come from the text layer because `font` had not loaded yet. */
+  awaitsFont?: boolean;
   /** Visual column/block identifier from XY-Cut segmentation. */
   blockId: number;
   /** Visual paragraph identifier shared between quad-click and clean text extraction. */
@@ -213,7 +217,10 @@ export type RegisteredPageHandle = {
   canvas?: HTMLCanvasElement | null;
   /** Optional overlay host; defaults to textLayer's parent or pageElement. */
   overlayHost?: HTMLElement;
-  /** Optional pdf.js TextContent items for UTF-16 offset mapping and EOL provenance. */
+  /**
+   * Optional pdf.js `textContent.items`, as they come: `fontName`, `width` and `height` place the
+   * highlight exactly on the letters, the text gives offsets and line ends.
+   */
   items?: readonly PdfTextItemLike[];
   /**
    * Optional pdf.js `textContent.styles`. Together with `items[].fontName` it places TeX's big
@@ -245,7 +252,7 @@ export type PdfSelectionOptions = {
   dehyphenate?: boolean;
   /** Normalize ligatures (ﬁ -> fi) and split accents in clean text (default: true). */
   normalizeUnicode?: boolean;
-  /** Show left margin bars on multi-line prose highlights (default: true). */
+  /** Show left margin bars on multi-line prose highlights (default: false). */
   marginMarkers?: boolean;
   /** Render built-in SVG overlay per page (default: true). */
   renderOverlay?: boolean;

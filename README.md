@@ -1,6 +1,6 @@
 # textglide
 
-**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one rounded shape and copies text as paragraphs. 31 KB, no dependencies.
+**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 31 KB, no dependencies.
 
 [![The same drag over the same page. PDF.js on the left paints overlapping boxes, textglide on the right paints one shape.](https://raw.githubusercontent.com/exezbcz/textglide/main/.github/compare.webp)](https://ondrejpulc.com/textglide)
 
@@ -19,7 +19,7 @@ PDF.js puts invisible text over the page and lets the browser select it. That br
 - **PDFs exported from a browser** can light up math all over the page when you select one paragraph.
 - **Copied text** keeps the line breaks and hyphens of the printed page.
 
-textglide works from the position of every character instead. You get one rounded shape per page that follows the pointer line by line, stays in its column, and copies as clean text.
+textglide works from the position of every character instead. You get one clean outline that follows the pointer line by line, stays in its column, and copies as clean text.
 
 ## Quick start
 
@@ -57,7 +57,7 @@ const unregister = selection.registerPage({
   pageElement,
   textLayer,
   canvas, // optional: fits the highlight around drawn brackets and roots
-  items: textContent.items, // optional: character offsets into the PDF.js text
+  items: textContent.items, // optional: exact letter positions and offsets into the PDF.js text
   styles: textContent.styles, // optional: places large TeX brackets correctly
   textDivs, // optional: the TextLayer's textDivs, one per item
 });
@@ -67,7 +67,7 @@ Register the page again after a zoom, call `unregister()` when it unmounts, and 
 
 ## How it works
 
-1. **Find every letter.** Each character gets its real position from the text PDF.js already has, including the tall brackets that fonts report in the wrong place.
+1. **Find every letter.** PDF.js fills its text layer with a stand-in font, so the letters sit a few pixels off. textglide measures with the PDF's own font instead, and corrects the tall brackets that fonts report in the wrong place.
 2. **Sort them into lines and columns.** The empty bands on the page show where one column ends and the next begins.
 3. **Match the pointer to a line first**, then to a letter in it. That is why blank space never breaks the drag.
 4. **Draw one shape.** All the boxes are merged into a single outline, so nothing overlaps and nothing gets darker.
@@ -78,14 +78,14 @@ Everything runs in the browser. There are pictures of each step [on the site](ht
 
 textglide adds 31 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
 
-Main-thread work per mouse move while selecting, in milliseconds:
+On a page with 3,000 words, a drag takes **67% less work** than with PDF.js alone. On short pages it is about the same. Main-thread work per mouse move while selecting, in milliseconds:
 
 <!-- speed:start -->
 | Page | Text items | PDF.js | PDF.js + textglide |
 | --- | --: | --: | --: |
-| notes | 144 | 2.8 (1.9–3.2) | 2.5 (1.9–3.1) |
-| two columns | 271 | 4.6 (2.5–5.4) | 3.3 (2.6–3.8) |
-| 3,000 words | 5925 | 23.7 (22.2–24.6) | 7.8 (5.4–8.9) |
+| notes | 144 | 2.8 (2.1–3.4) | 2.4 (2.2–2.7) |
+| two columns | 271 | 4.7 (3.6–5.1) | 3.2 (2.4–3.5) |
+| 3,000 words | 5925 | 24.1 (21.9–24.4) | 8.1 (7.8–8.6) |
 <!-- speed:end -->
 
 Each page is also read once, after PDF.js has drawn it. That takes 5 to 7 ms on ordinary pages and about 35 ms on the one with 3,000 words. [How it was measured, and how to run it yourself](https://github.com/exezbcz/textglide/blob/main/bench/README.md).
@@ -110,7 +110,7 @@ Each page is also read once, after PDF.js has drawn it. That takes 5 to 7 ms on 
 }
 ```
 
-Set `marginMarkers: false` to drop the bar in the margin.
+Set `marginMarkers: true` to add a thin bar in the margin, in `--textglide-bar-color`.
 
 ## API
 
@@ -137,6 +137,7 @@ Set `marginMarkers: false` to drop the bar in the margin.
 - Paragraph breaks in copied text are worked out from spacing. In math-heavy PDFs one can go missing.
 - Landscape pages with two columns are sometimes read straight across.
 - On pages with text turned by 90°, lines can be read in the wrong order.
+- LaTeX sets a wider space after a full stop. PDF.js does not report it, so on such a line the highlight can start or end about a pixel off.
 
 Found another one? [Open an issue](https://github.com/exezbcz/textglide/issues/new/choose) with the PDF.
 

@@ -113,7 +113,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     maxCachedPages = 48,
     dehyphenate = true,
     normalizeUnicode = true,
-    marginMarkers = true,
+    marginMarkers = false,
     renderOverlay = true,
     probeVectorInk = true,
     enableTouch = true,

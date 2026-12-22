@@ -14,6 +14,7 @@ import {
   type NormalizedRect,
   type PageLayout,
 } from "../packages/core/src/index.ts";
+import { letterStops } from "../packages/core/src/letters.ts";
 
 type Item = {
   str: string;
@@ -124,8 +125,8 @@ const px = (x: number, y: number, right: number, bottom: number): NormalizedRect
 
 test("edges a fraction of a pixel apart leave no slit or step in the outline", () => {
   const size = { width: 1000, height: 1000, lineEm: 20 };
-  // Padding is 4.6px a side, so these boxes end up 0.1px apart, and 0.2px out of line on the right.
-  const slit = buildHighlightSilhouette([px(100, 100, 200, 120), px(209.3, 100, 300, 120)], size).path;
+  // Padding is 2.8px a side, so these boxes end up 0.1px apart, and 0.2px out of line on the right.
+  const slit = buildHighlightSilhouette([px(100, 100, 200, 120), px(205.7, 100, 300, 120)], size).path;
   assert.equal(subpaths(slit), 1);
   assert.equal(slit.match(/Q /gu)?.length, 4);
   const step = buildHighlightSilhouette([px(100, 100, 300, 120), px(100, 122, 300.2, 142)], size).path;
@@ -134,10 +135,10 @@ test("edges a fraction of a pixel apart leave no slit or step in the outline", (
 
 test("closing a slit never grows the highlight over unselected text", () => {
   const size = { width: 1000, height: 1000, lineEm: 20 };
-  const obstacle = px(204.65, 100, 208, 120);
+  const obstacle = px(202.85, 100, 206, 120);
   const { path } = buildHighlightSilhouette([px(100, 100, 200, 120), px(100, 122, 200.3, 142)], size, [obstacle]);
   const beside = [...path.matchAll(/([\d.]+) ([\d.]+)/gu)].filter((m) => Number(m[2]) < 117).map((m) => Number(m[1]));
-  assert.ok(Math.max(...beside) <= 204.65);
+  assert.ok(Math.max(...beside) <= 202.85);
 });
 
 test("a short last line stays short when the padded lines touch", () => {
@@ -287,4 +288,30 @@ test("a short last line still owns the blank space to its right", () => {
   }
   const beforeEquation = page([prose("the values:", 442, 48), ...matrixEquation(true).slice(1)]);
   for (const x of [160, 250, 330]) assert.equal(caretAt(beforeEquation, x, 447).text, "the values:");
+});
+
+test("a highlight that stops inside a line may use the space beside it, up to the next word", () => {
+  const layout = page([item("aaaa bbbb cccc", 100, 700, { width: 140 })]);
+  // Every character is 10pt wide: "bbbb" covers 150 to 190
+  const { rects, obstacles } = computePageHighlightGeometry(layout, 0, 5, 0, 9, { width: 612, height: 792 });
+  assert.equal(Math.round(rects[0].x * 612), 150);
+  const [before, after] = obstacles.map((o) => [Math.round(o.x * 612), Math.round((o.x + o.width) * 612)]);
+  assert.deepEqual(before, [100, 140]);
+  assert.deepEqual(after, [200, 240]);
+});
+
+const rounded = (stops: number[], total: number) => stops.map((stop) => Math.round(stop * total * 100) / 100);
+
+test("letters keep their own width and the spaces take up what is left of the line", () => {
+  // 0.5 + 1 + space + 0.5 = 3em leaves 1em for the space of a stretched line
+  assert.deepEqual(rounded(letterStops(["i", "m", " ", "i"], [0.5, 1, 0, 0.5], 3), 3), [0, 0.5, 1.5, 2.5, 3]);
+});
+
+test("a condensed line shrinks its letters instead of losing its spaces", () => {
+  const stops = letterStops(["m", " ", "m"], [1, 0, 1], 1.15);
+  assert.deepEqual(rounded(stops, 1.15), [0, 0.5, 0.65, 1.15]);
+});
+
+test("a line without spaces is filled by its letters alone", () => {
+  assert.deepEqual(rounded(letterStops(["a", "b"], [0.5, 1], 3), 3), [0, 1, 3]);
 });

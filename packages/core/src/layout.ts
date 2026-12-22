@@ -30,6 +30,8 @@ export type RawPositionedRun = {
   rtl?: boolean;
   /** True for a TeX math-extension glyph whose `rect` was already moved onto its ink. */
   hanging?: boolean;
+  /** The PDF's own font for the run and the run's width in em. */
+  font?: LayoutRun["font"];
   /** Side of its contents on which such a glyph stands when it is a bracket. */
   bracket?: BracketSide;
 };
@@ -721,6 +723,7 @@ export function buildPageLayout(
       isBackground: false,
       rtl: Boolean(raw.rtl),
       hanging: Boolean(raw.hanging),
+      font: raw.font,
       bracket: raw.bracket,
     });
   }
@@ -855,6 +858,7 @@ export function buildPageLayout(
           spaceBefore,
         };
         if (r.hanging) placed.hanging = true;
+        if (r.font) placed.font = r.font;
         finalRuns.push(placed);
         if (!itemToRun.has(placed.itemIndex)) itemToRun.set(placed.itemIndex, runIndex);
         runIndices.push(runIndex);

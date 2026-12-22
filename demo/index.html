@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>textglide: clean text selection for PDF.js</title>
-    <meta name="description" content="textglide is a free, open source add-on for PDF.js text selection. It draws one rounded shape and copies text as paragraphs." />
+    <meta name="description" content="textglide is a free, open source add-on for PDF.js text selection. It draws one clean outline and copies text as paragraphs." />
     <link rel="canonical" href="https://ondrejpulc.com/textglide" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="theme-color" content="#fafafa" />
@@ -12,7 +12,7 @@
     <meta property="og:url" content="https://ondrejpulc.com/textglide" />
     <meta property="og:title" content="textglide: clean text selection for PDF.js" />
     <meta property="og:description" content="textglide takes over text selection in PDF.js. It is free, open source, and 31 KB." />
-    <meta property="og:image" content="https://ondrejpulc.com/textglide/card-1.png" />
+    <meta property="og:image" content="https://ondrejpulc.com/textglide/card-2.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="The same page selected twice: PDF.js paints 76 overlapping boxes, textglide paints one smooth shape" />
@@ -43,7 +43,7 @@
         </section>
 
         <section id="try" aria-label="Try PDF.js and textglide side by side">
-          <div id="sandbox" class="h-[min(790px,calc(100svh-32px))] min-h-[480px]">
+          <div id="sandbox" class="h-[560px] md:h-[min(790px,calc(100svh-32px))] md:min-h-[480px]">
             <div class="flex h-full gap-3 pt-12">
               <div class="shell flex flex-1 flex-col pt-10"><div class="panel waiting grid flex-1 place-items-center p-6 text-center text-[13px] text-muted-foreground">Loading…</div></div>
               <div class="shell flex flex-1 flex-col pt-10 max-md:hidden"><div class="panel flex-1"></div></div>
@@ -55,13 +55,13 @@
 
         <section id="why" class="mt-28">
           <h2>Why PDF.js text selection boxes overlap</h2>
-          <p class="prose-quiet mt-3 mb-8">The browser highlights invisible text piece by piece. textglide draws one rounded shape.</p>
+          <p class="prose-quiet mt-3 mb-8">The browser highlights invisible text piece by piece. textglide draws one clean outline.</p>
         <article class="shell mt-3 grid items-center overflow-hidden p-0 md:grid-cols-[1fr_1.9fr]">
           <div class="p-6 pb-0 md:p-8">
             <h3>Drags stall in blank space</h3>
             <p class="mt-1.5 text-[15px] leading-normal text-pretty text-muted-foreground">With textglide it keeps following, line by line, and stays in its column.</p>
           </div>
-          <video class="w-full" muted loop playsinline preload="none" width="1280" height="960" poster="/media/gap.jpg" src="/media/gap.mp4" aria-label="A drag down the gap between two columns. PDF.js stops at the third line, textglide keeps going."></video>
+          <video class="w-full" muted loop playsinline preload="none" width="1280" height="960" poster="/media/columns.jpg" src="/media/columns.mp4" aria-label="A drag down the gap between two columns. PDF.js stops at the third line, textglide keeps going."></video>
         </article>
         <article class="shell mt-3 grid items-center overflow-hidden p-0 md:grid-cols-[1fr_1.9fr]">
           <div class="p-6 pb-0 md:p-8">
@@ -108,7 +108,7 @@
             <img class="panel h-auto w-full" src="/media/how-4.webp" width="1120" height="700" loading="lazy" alt="Text and a matrix covered by one highlight with rounded corners" />
             <div class="px-4 pt-4 pb-5">
               <h3>4. Merge into one shape</h3>
-              <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">Text and math become one rounded shape per page.</p>
+              <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">Text and math become one outline, so nothing overlaps.</p>
             </div>
           </li>
           </ol>
@@ -138,21 +138,34 @@ attachTextglide(pdfViewer);</code></pre>
 
         <section id="cost" class="mt-28 grid items-start gap-x-10 gap-y-6 md:grid-cols-2">
           <div>
-            <h2>Size and speed</h2>
+            <h2>31 KB, and up to 67% less work</h2>
             <p class="prose-quiet mt-3">It adds 31 KB (min+gzip) and no dependencies. PDF.js is about 570 KB.</p>
-            <p class="prose-quiet">A drag costs about the same on ordinary pages, and about a third on a page with 3,000 words. <a class="link" href="https://github.com/exezbcz/textglide/tree/main/bench">How it was measured</a></p>
+            <p class="prose-quiet">The more text on a page, the more a drag saves. On short pages it costs about the same. <a class="link" href="https://github.com/exezbcz/textglide/tree/main/bench">How it was measured</a></p>
           </div>
           <div class="shell">
-            <div class="flex h-9 items-center px-3 text-[13px] font-medium">Milliseconds of work per mouse move</div>
-            <div class="panel px-5 pt-1 pb-2">
-              <table class="w-full text-[15px] tabular-nums">
-                <thead class="text-[13px] text-muted-foreground"><tr><th class="py-2.5 text-left font-normal" scope="col">Page</th><th class="text-right font-normal" scope="col">PDF.js</th><th class="text-right font-normal" scope="col">With textglide</th></tr></thead>
-                <tbody>
-                  <tr class="border-t"><th class="py-3 text-left font-normal" scope="row">Notes</th><td class="text-right">2.8</td><td class="text-right">2.5</td></tr>
-                  <tr class="border-t"><th class="py-3 text-left font-normal" scope="row">Two columns</th><td class="text-right">4.6</td><td class="text-right">3.3</td></tr>
-                  <tr class="border-t"><th class="py-3 text-left font-normal" scope="row">3,000 words</th><td class="text-right">23.7</td><td class="text-right">7.8</td></tr>
-                </tbody>
-              </table>
+            <div class="flex h-9 items-center justify-between px-3 text-[13px] font-medium">Work per mouse move<span class="flex gap-3 font-normal text-muted-foreground"><span class="flex items-center gap-1.5"><span class="size-2 rounded-full bg-foreground/20"></span>PDF.js</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-full bg-positive"></span>textglide</span></span></div>
+            <div class="panel px-5">
+              <div class="border-t py-4 first:border-t-0">
+                <div class="flex items-center justify-between"><h3 class="text-[15px]">Page with 3,000 words</h3><span class="shrink-0 rounded-full px-2.5 py-0.5 text-[13px] font-medium tabular-nums bg-positive/10 text-positive">67% less</span></div>
+                <dl class="mt-3 space-y-1.5 text-[13px] tabular-nums">
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">PDF.js</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-foreground/20" style="width: 80.0%"></span><span class="text-muted-foreground">24.1 ms</span></dd></div>
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">With textglide</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-positive" style="width: 26.8%"></span><span class="font-medium">8.1 ms</span></dd></div>
+                </dl>
+              </div>
+              <div class="border-t py-4 first:border-t-0">
+                <div class="flex items-center justify-between"><h3 class="text-[15px]">Two columns</h3><span class="shrink-0 rounded-full px-2.5 py-0.5 text-[13px] font-medium tabular-nums bg-positive/10 text-positive">33% less</span></div>
+                <dl class="mt-3 space-y-1.5 text-[13px] tabular-nums">
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">PDF.js</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-foreground/20" style="width: 15.7%"></span><span class="text-muted-foreground">4.7 ms</span></dd></div>
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">With textglide</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-positive" style="width: 10.5%"></span><span class="font-medium">3.2 ms</span></dd></div>
+                </dl>
+              </div>
+              <div class="border-t py-4 first:border-t-0">
+                <div class="flex items-center justify-between"><h3 class="text-[15px]">Notes</h3><span class="shrink-0 rounded-full px-2.5 py-0.5 text-[13px] font-medium tabular-nums bg-foreground/5 text-muted-foreground">about the same</span></div>
+                <dl class="mt-3 space-y-1.5 text-[13px] tabular-nums">
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">PDF.js</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-foreground/20" style="width: 9.2%"></span><span class="text-muted-foreground">2.8 ms</span></dd></div>
+                  <div class="flex items-center gap-2.5"><dt class="sr-only">With textglide</dt><dd class="flex w-full items-center gap-2.5"><span class="h-2 shrink-0 rounded-full bg-positive" style="width: 7.9%"></span><span class="font-medium">2.4 ms</span></dd></div>
+                </dl>
+              </div>
             </div>
           </div>
         </section>

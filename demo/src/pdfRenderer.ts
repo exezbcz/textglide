@@ -133,7 +133,7 @@ export function renderPdfPageToDom(options: {
     const items: PdfTextItemLike[] = [];
     for (const item of textContent.items) {
       if (typeof item === "object" && item !== null && "str" in item && typeof item.str === "string") {
-        items.push({ str: item.str, hasEOL: item.hasEOL, fontName: item.fontName });
+        items.push(item);
       }
     }
 

@@ -7,6 +7,7 @@ import {
 } from "./geometry.ts";
 import { hangingGlyph, mayHang, placeHangingGlyphs, type HangingGlyph } from "./hangingGlyphs.ts";
 import { buildPageLayout, type RawPositionedRun } from "./layout.ts";
+import { letterStops, letterWidth, loadedFont } from "./letters.ts";
 import { graphemeOffsets } from "./text.ts";
 import type {
   LayoutRun,
@@ -19,6 +20,9 @@ import type {
 
 /** Where PDF.js puts the baseline inside a span: its fallback fonts all have an ascent near 0.8. */
 const SPAN_BASELINE = 0.8;
+
+/** Hebrew and Arabic: their letters are joined and reordered, so single widths don't add up. */
+const RTL_LETTER_RE = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u;
 
 /**
  * Collect direct PDF.js text-layer spans without picking up nested highlight wrappers
@@ -125,6 +129,10 @@ export function measurePageFromDom(
           rawRuns.push(raw);
 
           const item = options.items?.[itemIndex];
+          // Only for a span that still holds its whole item: search highlights split it up
+          if (item?.fontName && item.width && item.height && data === item.str && !rtl && ownRotate % 90 === 0 && !RTL_LETTER_RE.test(data)) {
+            raw.font = { name: item.fontName, widthEm: item.width / item.height };
+          }
           const style = item?.fontName ? options.styles?.[item.fontName] : undefined;
           // The span box is one font size tall; a Range box adds the fallback font's own line gap.
           const span = mayHang(data, style)
@@ -162,23 +170,21 @@ export function measurePageFromDom(
   return { layout, dom: { nodesByRun } };
 }
 
-function interpolateGraphemeRect(run: LayoutRun, index: number, count: number): NormalizedRect {
-  if (count <= 0) return run.rect;
-  if (run.vertical) {
-    const step = run.rect.height / count;
-    const is270 = Math.round(run.angle / 90) % 4 === 3;
-    const t = run.rtl !== is270 ? count - 1 - index : index;
-    return { x: run.rect.x, y: run.rect.y + step * t, width: run.rect.width, height: step };
-  }
-  const step = run.rect.width / count;
-  const t = run.rtl ? count - 1 - index : index;
-  return { x: run.rect.x + step * t, y: run.rect.y, width: step, height: run.rect.height };
+/** The part of a run between two points along its reading direction, each from 0 to 1. */
+function runPart(run: LayoutRun, from: number, to: number): NormalizedRect {
+  const { x, y, width, height } = run.rect;
+  const upward = run.vertical && Math.round(run.angle / 90) % 4 === 3;
+  const start = run.rtl !== upward ? 1 - to : from;
+  return run.vertical
+    ? { x, y: y + height * start, width, height: height * (to - from) }
+    : { x: x + width * start, y, width: width * (to - from), height };
 }
 
 /**
- * Measure every grapheme interval [offsets[i], offsets[i+1]] using non-collapsed DOM Ranges.
- * Caches `run.graphemeRects` ONLY when ALL graphemes measured cleanly (or headless), so a
- * partial 0×0 transient measurement never becomes permanent!
+ * Box of every grapheme interval [offsets[i], offsets[i+1]]: placed with the PDF's own font when it
+ * is known, otherwise measured in the live text layer, otherwise spread evenly.
+ * Caches `run.graphemeRects` only when every grapheme measured cleanly (or headless), so a partial
+ * 0×0 transient measurement never becomes permanent.
  */
 export function ensureGraphemeRects(
   run: LayoutRun,
@@ -188,37 +194,48 @@ export function ensureGraphemeRects(
 ): { offsets: number[]; rects: NormalizedRect[] } {
   const offsets = (run.graphemeOffsets ??= graphemeOffsets(run.text));
   const count = Math.max(0, offsets.length - 1);
-  if (run.graphemeRects && run.graphemeRects.length === count) {
-    return { offsets, rects: run.graphemeRects };
-  }
-
-  const rects: NormalizedRect[] = new Array(count);
   // The live span of a hanging glyph sits above the ink that `run.rect` already covers.
-  const hasLiveNode = Boolean(node && node.isConnected && !run.hanging);
-  let allMeasured = true;
+  const live = node?.isConnected && !run.hanging ? node : null;
+  const cached = run.graphemeRects?.length === count ? run.graphemeRects : null;
+  if (cached && !(run.awaitsFont && live)) return { offsets, rects: cached };
 
-  if (hasLiveNode && frameBounds && frameBounds.width > 0 && frameBounds.height > 0) {
-    const range = node!.ownerDocument.createRange();
-    for (let i = 0; i < count; i++) {
-      range.setStart(node!, offsets[i]);
-      range.setEnd(node!, offsets[i + 1]);
-      const box = range.getBoundingClientRect();
-      const logical = box.width > 0 || box.height > 0 ? clientRectToLogical(box, frameBounds, mainRotation) : null;
-      if (logical) {
-        rects[i] = logical;
-      } else {
-        allMeasured = false;
-        rects[i] = interpolateGraphemeRect(run, i, count);
-      }
-    }
+  const font = run.font && live ? loadedFont(live.ownerDocument, run.font.name) : null;
+  if (cached && !font) return { offsets, rects: cached };
+
+  const frame = frameBounds && frameBounds.width > 0 && frameBounds.height > 0 ? frameBounds : null;
+  const range = live && frame ? live.ownerDocument.createRange() : null;
+  let allMeasured = true;
+  const measure = (i: number): NormalizedRect | null => {
+    if (!range) return null;
+    range.setStart(live!, offsets[i]);
+    range.setEnd(live!, offsets[i + 1]);
+    const box = range.getBoundingClientRect();
+    const logical = box.width > 0 || box.height > 0 ? clientRectToLogical(box, frame!, mainRotation) : null;
+    if (!logical) allMeasured = false;
+    return logical;
+  };
+
+  let rects: NormalizedRect[];
+  if (font) {
+    const { name, widthEm } = run.font!;
+    const letters = offsets.slice(0, count).map((offset, i) => run.text.slice(offset, offsets[i + 1]));
+    const widths = letters.map((letter, i) => {
+      const width = letterWidth(live!.ownerDocument, font, name, letter);
+      if (width !== null || !letter.trim()) return width ?? 0;
+      // Not in the font under this character: the stand-in's width is the best guess
+      const box = measure(i);
+      const share = box ? (run.vertical ? box.height / run.rect.height : box.width / run.rect.width) : 1 / count;
+      return share * widthEm;
+    });
+    const stops = letterStops(letters, widths, widthEm);
+    rects = letters.map((_, i) => runPart(run, stops[i], stops[i + 1]));
   } else {
-    for (let i = 0; i < count; i++) {
-      rects[i] = interpolateGraphemeRect(run, i, count);
-    }
+    rects = Array.from({ length: count }, (_, i) => measure(i) ?? runPart(run, i / count, (i + 1) / count));
   }
 
-  if (allMeasured || !hasLiveNode) {
+  if (allMeasured && (range || font || !live)) {
     run.graphemeRects = rects;
+    run.awaitsFont = Boolean(run.font && !font);
   }
   return { offsets, rects };
 }

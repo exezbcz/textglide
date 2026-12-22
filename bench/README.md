@@ -16,9 +16,9 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 79.6 KB | 30.1 KB |
+| textglide (attachTextglide) | 81.0 KB | 30.7 KB |
 | textglide (styles.css) | 1.8 KB | 0.7 KB |
-| **textglide in total** | 81.5 KB | 30.8 KB |
+| **textglide in total** | 82.8 KB | 31.4 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -34,9 +34,9 @@ Main-thread CPU time per mouse move during a selection, in milliseconds. Median 
 <!-- speed:start -->
 | Page | Text items | PDF.js | PDF.js + textglide |
 | --- | --: | --: | --: |
-| notes | 144 | 2.8 (1.9–3.2) | 2.5 (1.9–3.1) |
-| two columns | 271 | 4.6 (2.5–5.4) | 3.3 (2.6–3.8) |
-| 3,000 words | 5925 | 23.7 (22.2–24.6) | 7.8 (5.4–8.9) |
+| notes | 144 | 2.8 (2.1–3.4) | 2.4 (2.2–2.7) |
+| two columns | 271 | 4.7 (3.6–5.1) | 3.2 (2.4–3.5) |
+| 3,000 words | 5925 | 24.1 (21.9–24.4) | 8.1 (7.8–8.6) |
 <!-- speed:end -->
 
 On ordinary pages the difference is too small to notice. On the page with 3,000 words, PDF.js alone needs more than one 60 fps frame (16.7 ms) per move. With textglide a typical move takes about half a frame.
@@ -46,9 +46,9 @@ The slowest single move of each drag:
 <!-- worst:start -->
 | Page | PDF.js | PDF.js + textglide |
 | --- | --: | --: |
-| notes | 7 (5–8) | 6 (5–7) |
-| two columns | 11 (7–12) | 6 (5–8) |
-| 3,000 words | 41 (38–47) | 21 (20–24) |
+| notes | 8 (7–8) | 5 (5–6) |
+| two columns | 10 (8–10) | 6 (6–6) |
+| 3,000 words | 39 (33–42) | 23 (20–24) |
 <!-- worst:end -->
 
 And the work done once per page. textglide reads a page after PDF.js has drawn it:
@@ -56,9 +56,9 @@ And the work done once per page. textglide reads a page after PDF.js has drawn i
 <!-- once:start -->
 | Page | PDF.js renders it | textglide reads it |
 | --- | --: | --: |
-| notes | 52 (44–60) | 5 (4–6) |
-| two columns | 67 (56–70) | 7 (6–7) |
-| 3,000 words | 152 (144–161) | 35 (32–39) |
+| notes | 49 (43–52) | 5 (4–5) |
+| two columns | 65 (56–69) | 7 (6–7) |
+| 3,000 words | 151 (139–165) | 35 (33–44) |
 <!-- once:end -->
 
 ### How it is measured

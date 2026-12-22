@@ -8,7 +8,7 @@ import { cn, SegmentedControl, Shell } from "./ui/tuffui";
 
 /** `shown` is selected on both sides until the visitor drags, so the difference is there on arrival. */
 const SAMPLES = {
-  "equation.pdf": { label: "Equation", shown: ["scores", "other"] },
+  "equation.pdf": { label: "Equation", shown: ["weights of", "numbers in"] },
   "columns.pdf": { label: "Two columns", shown: ["Browsers", "at all."] },
   "browser-export.pdf": { label: "Web page", shown: ["Adam also", "near zero."] },
 } as const;
@@ -90,7 +90,7 @@ export function Sandbox() {
             onChange={setSource}
             options={(Object.keys(SAMPLES) as Sample[]).map((file) => ({ value: file, label: SAMPLES[file].label }))}
           />
-          <label className={cn("button-quiet has-focus-visible:outline-2", typeof source !== "string" && "text-foreground")} title="The file stays on your computer">
+          <label className={cn("button-quiet has-focus-visible:outline-2 max-[359px]:hidden", typeof source !== "string" && "text-foreground")} title="The file stays on your computer">
             <input
               type="file"
               accept="application/pdf,.pdf"
@@ -103,7 +103,7 @@ export function Sandbox() {
             />
             <UploadSimple size={14} />
             <span className="max-w-32 truncate max-sm:hidden">{typeof source === "string" ? "Open PDF" : source.name}</span>
-            <span className="sm:hidden">Open</span>
+            <span className="sr-only sm:hidden">Open PDF</span>
           </label>
         </Shell>
         <Shell className="rounded-full md:hidden">

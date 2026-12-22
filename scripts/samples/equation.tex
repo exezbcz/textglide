@@ -1,27 +1,29 @@
-% Original text, written for the textglide site and launch video. Compile: pdflatex equation.tex
-% A whole Letter-shaped page (same proportions, smaller paper), so the full sheet fits the frame and 10pt type is still readable on a phone.
+% Original text, written for the textglide site. Compile: pdflatex equation.tex
+% One page of ordinary lecture notes: 10pt type, a matrix and a fraction.
 \documentclass[10pt]{article}
-\usepackage[paperwidth=182pt,paperheight=228pt,left=15pt,right=15pt,top=17pt,bottom=26pt,footskip=13pt]{geometry}
+\usepackage[paperwidth=380pt,paperheight=482pt,left=42pt,right=42pt,top=40pt,bottom=46pt,footskip=22pt]{geometry}
 \usepackage[T1]{fontenc}\usepackage{lmodern,amsmath,amssymb}
-\setlength{\parindent}{0pt}\setlength{\parskip}{3pt}\setlength{\arraycolsep}{3.8pt}\hyphenpenalty=10000\tolerance=4000
-\setlength{\abovedisplayskip}{7pt}\setlength{\belowdisplayskip}{7pt}
-\pagestyle{plain}\setcounter{page}{4}\setcounter{equation}{1}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}\hyphenpenalty=2000\tolerance=2000
+\pagestyle{plain}\setcounter{page}{4}
+\newcommand{\head}[2]{\vspace{7pt}{\large\bfseries #1\quad #2}\par\vspace{1pt}}
 \begin{document}
-{\bfseries 3.2\quad Attention as a matrix}
+\head{3.2}{Attention as a matrix}
+To read a word, a model looks back at the words around it. How much it looks at each one is a number between zero and one, called a weight.
 
-The scores of one head form a grid with one row for every token:
-\begin{equation}
+The weights of one head form a grid with one row for every token:
+\begin{equation*}
 A=\begin{pmatrix}
 a_{11} & a_{12} & \cdots & a_{1n}\\
 a_{21} & a_{22} & \cdots & a_{2n}\\
 \vdots & \vdots & \ddots & \vdots\\
 a_{n1} & a_{n2} & \cdots & a_{nn}
 \end{pmatrix}
-\end{equation}
-Row $i$ says how much token $i$ looks at every other token in the text.
+\end{equation*}
+Row $i$ says how much token $i$ looks at every other token in the text. The numbers in a row are positive and add up to one, because they come from a softmax over the scores:
+\begin{equation*}
+a_{ij}=\frac{\exp(s_{ij})}{\sum_{k=1}^{n}\exp(s_{ik})}
+\end{equation*}
 
-\vspace{5pt}
-{\bfseries 3.3\quad More than one head}
-
-Each head looks for something else, and then the results are joined.
+\head{3.3}{More than one head}
+One grid can only follow one kind of link. A model therefore keeps several heads side by side. Each head looks for something else, and then the results are joined and mixed back into one vector.
 \end{document}

@@ -96,7 +96,7 @@ export class PageSelectionOverlay {
     this.svg.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
     this.pathEl.setAttribute("d", shape.path);
 
-    const showMarkers = this.options.marginMarkers !== false;
+    const showMarkers = this.options.marginMarkers === true;
     const markers = showMarkers ? shape.markers : [];
     const doc = this.svg.ownerDocument;
     while (this.markersGroup.childElementCount > markers.length) {
@@ -137,6 +137,6 @@ export function renderHighlightSvg(
   return {
     viewBox: `0 0 ${size.width} ${size.height}`,
     path: shape.path,
-    markers: options.marginMarkers === false ? [] : shape.markers,
+    markers: options.marginMarkers ? shape.markers : [],
   };
 }

@@ -91,7 +91,7 @@ export function PdfPane({
 
   useEffect(() => {
     if (side !== "textglide") return;
-    const next = createPdfSelection({ scroller: scrollerRef.current!, marginMarkers: false });
+    const next = createPdfSelection({ scroller: scrollerRef.current! });
     setController(next);
     return () => {
       next.destroy();

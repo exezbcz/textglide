@@ -1,9 +1,10 @@
 % Original text, written for the textglide site and column video. Compile: pdflatex columns.tex
 \documentclass[10pt,twocolumn]{article}
-\usepackage[paperwidth=292pt,paperheight=356pt,left=18pt,right=18pt,top=21pt,bottom=30pt,columnsep=22pt,footskip=15pt]{geometry}
+\usepackage[paperwidth=400pt,paperheight=436pt,left=30pt,right=30pt,top=30pt,bottom=38pt,columnsep=22pt,footskip=18pt]{geometry}
 \usepackage[T1]{fontenc}\usepackage{lmodern}
 \setlength{\parindent}{8pt}\pagestyle{plain}\setcounter{page}{2}\tolerance=5000\emergencystretch=6pt
 \begin{document}
+\twocolumn[{\centering\large\bfseries Reading order from shapes alone\par\vspace{14pt}}]
 \noindent{\bfseries 1\quad Introduction}\par\vspace{3pt}\noindent
 A PDF does not store paragraphs. It stores letters and the place where each one is painted.
 
@@ -26,4 +27,12 @@ Copied text follows the same order. Line breaks inside a paragraph become spaces
 Words split by a hyphen are joined again, and a new paragraph stays a new paragraph.
 
 A drag that crosses a page keeps its start.
+
+On the pages we tried, the copied text matched the source line for line.
+\par\vspace{6pt}\noindent{\bfseries 4\quad Limits}\par\vspace{3pt}\noindent
+Tables are the hard case. A narrow empty band between two cells looks the same as one between two columns.
+
+A caption set close to its figure can also be read as part of the text below it.
+
+Scanned pages hold no letters, so there is nothing to select until the text has been recognised.
 \end{document}

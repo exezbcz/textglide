@@ -215,7 +215,8 @@ function runSliceRects(
     return [run.rect];
   }
 
-  if (node && node.isConnected && !run.hanging && frameBounds && frameBounds.width > 0 && frameBounds.height > 0) {
+  // Several boxes for mixed-direction text; a run with a known font is always a single one
+  if (node && node.isConnected && !run.hanging && !run.font && frameBounds && frameBounds.width > 0 && frameBounds.height > 0) {
     const range = node.ownerDocument.createRange();
     range.setStart(node, from);
     range.setEnd(node, to);
@@ -305,10 +306,13 @@ export function computePageHighlightGeometry(
         else horizontal.push(box);
       }
 
-      if (from > 0) unselectedLogical.push(...runSliceRects(run, 0, from, node, frameBounds, layout.mainRotation));
-      if (to < run.text.length) {
-        unselectedLogical.push(...runSliceRects(run, to, run.text.length, node, frameBounds, layout.mainRotation));
-      }
+      // The space beside a cut belongs to nobody, so the highlight's padding may use it
+      const before = run.text.slice(0, from).trimEnd().length;
+      const after = run.text.length - run.text.slice(to).trimStart().length;
+      unselectedLogical.push(
+        ...runSliceRects(run, 0, before, node, frameBounds, layout.mainRotation),
+        ...runSliceRects(run, after, run.text.length, node, frameBounds, layout.mainRotation),
+      );
     },
     { includeBackground: startRunIndex === endRunIndex },
   );

@@ -56,6 +56,7 @@ function simplifyContour(points: Point[]): Point[] {
   });
 }
 
+/** Outer corners take `radius`. Inner ones take half: they sit next to unselected words, and a wide curve there looks like a flare. */
 function roundedContour(rawPoints: Point[], radius: number): string {
   const points = simplifyContour(rawPoints);
   if (points.length < 3) return "";
@@ -73,7 +74,7 @@ function roundedContour(rawPoints: Point[], radius: number): string {
       (vertex.x - prev.x) * (next.y - vertex.y) -
         (vertex.y - prev.y) * (next.x - vertex.x) >
       0;
-    const r = Math.min(convex ? radius : radius * 0.85, incoming / 2, outgoing / 2);
+    const r = Math.min(convex ? radius : radius / 2, incoming / 2, outgoing / 2);
     corners.push({
       vertex,
       before: {
@@ -167,8 +168,8 @@ export function buildHighlightSilhouette(
   const lineEm = Math.max(8, Math.min(32, estimatedEm));
   const scale = page.scale ?? Math.max(0.5, lineEm / 14);
   // Balanced cushion around selected text, gracefully stepped down when an unselected obstacle sits nearby.
-  const padX = Math.max(3, lineEm * 0.23);
-  const tightPadX = Math.max(1.25, lineEm * 0.1);
+  const padX = Math.max(2, lineEm * 0.14);
+  const padXSteps = [padX, padX * 0.75, padX * 0.5, padX * 0.25];
   const padY = Math.max(1.75, lineEm * 0.14);
   const tightPadY = Math.max(0.75, lineEm * 0.06);
 
@@ -188,18 +189,12 @@ export function buildHighlightSilhouette(
       const baseR = (r.x + r.width) * page.width;
       const baseB = (r.y + r.height) * page.height;
 
-      const tryPadLeft = (p: number) => {
-        const cx = Math.max(0, baseX - p);
-        return obstacleGrid.isClear({ x: cx, y: baseY, width: baseX - cx, height: baseB - baseY }, obstacleTol)
-          ? cx
-          : null;
-      };
-      const tryPadRight = (p: number) => {
-        const cr = Math.min(page.width, baseR + p);
-        return obstacleGrid.isClear({ x: baseR, y: baseY, width: cr - baseR, height: baseB - baseY }, obstacleTol)
-          ? cr
-          : null;
-      };
+      // Sideways, take at most half of the space to an unselected word: the other half is its own
+      const sidePad = (edge: number, side: -1 | 1) =>
+        padXSteps.find((p) => {
+          const reach = 2 * p + obstacleTol;
+          return obstacleGrid.isClear({ x: side < 0 ? edge - reach : edge, y: baseY, width: reach, height: baseB - baseY }, obstacleTol);
+        }) ?? 0;
       const tryPadTop = (p: number) => {
         const cy = Math.max(0, baseY - p);
         return obstacleGrid.isClear({ x: baseX, y: cy, width: baseR - baseX, height: baseY - cy }, obstacleTol)
@@ -213,8 +208,8 @@ export function buildHighlightSilhouette(
           : null;
       };
 
-      const x = tryPadLeft(padX) ?? tryPadLeft(tightPadX) ?? baseX;
-      const right = tryPadRight(padX) ?? tryPadRight(tightPadX) ?? baseR;
+      const x = Math.max(0, baseX - sidePad(baseX, -1));
+      const right = Math.min(page.width, baseR + sidePad(baseR, 1));
       const y = tryPadTop(padY) ?? tryPadTop(tightPadY) ?? baseY;
       const bottom = tryPadBottom(padY) ?? tryPadBottom(tightPadY) ?? baseB;
 
@@ -356,7 +351,7 @@ export function buildHighlightSilhouette(
   type ContourBounds = { left: number; right: number; top: number; bottom: number };
   const outerBounds: ContourBounds[] = [];
 
-  const cornerRadius = Math.max(5.5, Math.min(8, lineEm * 0.44));
+  const cornerRadius = Math.max(3, Math.min(6, lineEm * 0.28));
   for (const pts of contours) {
     let top = Infinity;
     let bot = -Infinity;
