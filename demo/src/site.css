@@ -105,6 +105,22 @@
   --button-edge: #1c1c1c;
   color: #fff;
 }
+/* A second choice under a button: same shape and width, but only an outline. */
+@utility button-dashed {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 99px;
+  border: 1px dashed rgb(0 0 0 / 0.2);
+  padding: 0 15px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  transition: background 0.15s, color 0.15s, scale 0.15s var(--ease-ui-out);
+  &:hover { background: rgb(0 0 0 / 0.03); color: var(--foreground); }
+  &:active { scale: 0.97; }
+}
 @utility button-quiet {
   display: inline-flex;
   height: 28px;
@@ -132,12 +148,15 @@
 
 @layer base {
   * { border-color: var(--border); scrollbar-width: thin; scrollbar-color: rgb(0 0 0 / 0.18) transparent; }
-  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  html { scroll-behavior: smooth; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
   body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
   h1, h2, h3 { font-weight: 500; text-wrap: balance; }
   h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.025em; }
   h3 { font-size: 16px; line-height: 1.4; letter-spacing: -0.01em; }
   button { cursor: pointer; }
+  .copy-icon { color: var(--muted-foreground); }
+  .copied-icon { color: var(--positive); }
+  :not([data-copied]) > .copied-icon, [data-copied] > .copy-icon { display: none; }
   a.link { color: var(--foreground); text-decoration: underline; text-decoration-color: rgb(0 0 0 / 0.25); text-underline-offset: 3px; }
   a.link:hover { text-decoration-color: currentColor; }
   ::selection { background: rgb(0 96 255 / 0.25); }

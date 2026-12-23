@@ -22,11 +22,13 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <div class="mx-auto max-w-[1180px] px-4 sm:px-6">
-      <header class="flex h-16 items-center justify-between">
+    <header class="sticky top-0 z-30 bg-background/80 backdrop-blur-md">
+      <div class="mx-auto flex h-14 max-w-[1180px] items-center justify-between px-4 sm:px-6">
         <a class="text-[15px] font-medium tracking-tight" href="/textglide/">textglide</a>
-        <a class="button button-dark" href="https://github.com/exezbcz/textglide"><svg class="size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,104v8a56.06,56.06,0,0,1-48.44,55.47A39.8,39.8,0,0,1,176,192v40a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V216H72a40,40,0,0,1-40-40A24,24,0,0,0,8,152a8,8,0,0,1,0-16,40,40,0,0,1,40,40,24,24,0,0,0,24,24H96v-8a39.8,39.8,0,0,1,8.44-24.53A56.06,56.06,0,0,1,56,112v-8a58.14,58.14,0,0,1,7.69-28.32A59.78,59.78,0,0,1,69.07,28,8,8,0,0,1,76,24a59.75,59.75,0,0,1,48,24h24a59.75,59.75,0,0,1,48-24,8,8,0,0,1,6.93,4,59.74,59.74,0,0,1,5.37,47.68A58,58,0,0,1,216,104Z"/></svg>GitHub</a>
-      </header>
+        <a id="nav-github" class="button" href="https://github.com/exezbcz/textglide"><svg class="size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,104v8a56.06,56.06,0,0,1-48.44,55.47A39.8,39.8,0,0,1,176,192v40a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V216H72a40,40,0,0,1-40-40A24,24,0,0,0,8,152a8,8,0,0,1,0-16,40,40,0,0,1,40,40,24,24,0,0,0,24,24H96v-8a39.8,39.8,0,0,1,8.44-24.53A56.06,56.06,0,0,1,56,112v-8a58.14,58.14,0,0,1,7.69-28.32A59.78,59.78,0,0,1,69.07,28,8,8,0,0,1,76,24a59.75,59.75,0,0,1,48,24h24a59.75,59.75,0,0,1,48-24,8,8,0,0,1,6.93,4,59.74,59.74,0,0,1,5.37,47.68A58,58,0,0,1,216,104Z"/></svg>GitHub</a>
+      </div>
+    </header>
+    <div class="mx-auto max-w-[1180px] px-4 sm:px-6">
 
       <main>
         <section class="mx-auto max-w-[680px] pt-8 pb-10 text-center sm:pt-14">
@@ -34,16 +36,34 @@
           <p class="mt-4 text-[17px] leading-normal text-pretty text-muted-foreground">
             textglide is a free, open source add-on that takes over text selection in PDF.js.
           </p>
-          <div class="mt-6 flex flex-wrap items-center justify-center gap-2">
-            <button class="button" type="button" data-copy="npm install textglide">
+          <div class="mx-auto mt-6 grid w-fit grid-cols-[auto_auto] gap-2">
+            <a id="hero-github" class="button button-dark" href="https://github.com/exezbcz/textglide"><svg class="size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,104v8a56.06,56.06,0,0,1-48.44,55.47A39.8,39.8,0,0,1,176,192v40a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V216H72a40,40,0,0,1-40-40A24,24,0,0,0,8,152a8,8,0,0,1,0-16,40,40,0,0,1,40,40,24,24,0,0,0,24,24H96v-8a39.8,39.8,0,0,1,8.44-24.53A56.06,56.06,0,0,1,56,112v-8a58.14,58.14,0,0,1,7.69-28.32A59.78,59.78,0,0,1,69.07,28,8,8,0,0,1,76,24a59.75,59.75,0,0,1,48,24h24a59.75,59.75,0,0,1,48-24,8,8,0,0,1,6.93,4,59.74,59.74,0,0,1,5.37,47.68A58,58,0,0,1,216,104Z"/></svg>GitHub</a>
+            <button class="button" type="button" data-copy='Add textglide to this project. It is an add-on for PDF.js that takes over text selection: the highlight becomes one clean outline, and copied text comes out as paragraphs.
+
+1. Find where this project shows PDFs. textglide needs PDF.js (pdfjs-dist, or a wrapper such as react-pdf) with its text layer on. If PDFs are shown another way, such as an iframe, stop and tell me.
+2. Install textglide with the package manager this project uses. Then read node_modules/textglide/README.md and follow it, because it matches the installed version.
+3. Import "textglide/styles.css" and connect it:
+   - If the project uses PDFViewer from PDF.js, call attachTextglide(pdfViewer) once, and detach() when the viewer is removed.
+   - If it has its own page components or a wrapper, use createPdfSelection. Register each page after both its canvas and its text layer have rendered, register it again after a zoom, and unregister it when it unmounts. The highlight fills pageElement. If that is wider than the page, as it can be in react-pdf, pass an overlayHost with the size of the canvas.
+4. Change nothing else about the viewer. If PDF.js is older than 6.2.108, tell me, but do not upgrade it.
+5. Test it in the running app. Drag from a line of text into blank space: the highlight should be one shape without overlapping boxes. Copy a paragraph: it should paste without the line breaks of the page.
+
+At the end, tell me what you changed and what you could not test.
+'>
+              Setup prompt
+              <span class="copy-label sr-only" aria-live="polite">Copy</span>
+              <svg class="copy-icon size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg><svg class="copied-icon size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>
+            </button>
+            <button class="button-dashed col-span-2" type="button" data-copy="npm install textglide">
               <code class="font-mono text-[13px]">npm install textglide</code>
-              <span class="copy-label min-w-12 text-[13px] text-muted-foreground" aria-live="polite">Copy</span>
+              <span class="copy-label sr-only" aria-live="polite">Copy</span>
+              <svg class="copy-icon size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg><svg class="copied-icon size-4" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>
             </button>
           </div>
         </section>
 
         <section id="try" aria-label="Try PDF.js and textglide side by side">
-          <div id="sandbox" class="h-[560px] md:h-[min(790px,calc(100svh-32px))] md:min-h-[480px]">
+          <div id="sandbox" class="h-[560px] md:h-[min(790px,calc(100svh-88px))] md:min-h-[480px]">
             <div class="flex h-full gap-3 pt-12">
               <div class="shell flex flex-1 flex-col pt-10"><div class="panel waiting grid flex-1 place-items-center p-6 text-center text-[13px] text-muted-foreground">Loading…</div></div>
               <div class="shell flex flex-1 flex-col pt-10 max-md:hidden"><div class="panel flex-1"></div></div>

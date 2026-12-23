@@ -44,9 +44,17 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
   button.addEventListener("click", async () => {
     await navigator.clipboard.writeText(button.dataset.copy!);
     label.textContent = "Copied";
-    window.setTimeout(() => (label.textContent = before), 1500);
+    button.toggleAttribute("data-copied", true);
+    window.setTimeout(() => {
+      label.textContent = before;
+      button.removeAttribute("data-copied");
+    }, 1500);
   });
 }
+
+/** One black GitHub button on screen at a time: the hero's, then the navbar's once the hero's has scrolled under it. */
+const navGithub = document.querySelector("#nav-github")!;
+new IntersectionObserver(([hero]) => navGithub.classList.toggle("button-dark", !hero.isIntersecting), { rootMargin: "-56px 0px 0px" }).observe(document.querySelector("#hero-github")!);
 
 /** The page is readable before PDF.js, which is most of the download, has arrived. */
 const host = document.querySelector<HTMLElement>("#sandbox")!;
