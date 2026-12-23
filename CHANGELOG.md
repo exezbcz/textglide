@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+
+- In the viewer of PDF.js 6.1 and newer, PDF.js no longer paints its own boxes under the outline.
+- CommonJS code can load it with `require("textglide")`, in Node 20.19, 22.12 and newer.
+- The README explains `overlayHost`, which react-pdf pages need when they are wider than the PDF page.
+
 ## 0.1.0 (2026-12-22)
 
 First release.

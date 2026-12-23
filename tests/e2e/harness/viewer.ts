@@ -15,7 +15,9 @@ const linkService = new PDFLinkService({ eventBus });
 const viewer = new PDFViewer({ container: document.getElementById("container") as HTMLDivElement, eventBus, linkService });
 linkService.setViewer(viewer);
 
-const glide = query.has("native") ? null : attachTextglide(viewer, { enablePermissions: query.has("permissions") });
+const attach = () => attachTextglide(viewer, { enablePermissions: query.has("permissions") });
+/** `late` attaches once the first pages are on screen, `native` never does. */
+let glide = query.has("native") || query.has("late") ? null : attach();
 
 /** A plain PDF whose page N holds the lines "Page N line 1" to "Page N line 5". */
 function longPdf(pages: number, word = "Page"): Uint8Array {
@@ -64,12 +66,24 @@ function box(page: number, needle: string): { x: number; y: number; w: number; h
   return null;
 }
 
+/** Pages on which PDF.js 6 is showing boxes of its own for the selection. */
+const pdfjsBoxes = () => [...document.querySelectorAll<HTMLElement>(".page")].filter((p) => p.querySelector(".canvasWrapper > .selection")?.getClientRects().length).map((p) => Number(p.dataset.pageNumber));
+
+/** How many frames showed those boxes since the page opened. */
+let framesWithBoxes = 0;
+(function sample() {
+  if (pdfjsBoxes().length) framesWithBoxes++;
+  requestAnimationFrame(sample);
+})();
+
 const api = {
   open,
   box,
   viewer,
-  glide,
+  detach: () => glide?.detach(),
   overlays: () => [...document.querySelectorAll<HTMLElement>(".page")].filter((p) => p.querySelector('.textglide-overlay path[d]:not([d=""])')).map((p) => Number(p.dataset.pageNumber)),
+  pdfjsBoxes,
+  framesWithBoxes: () => framesWithBoxes,
   text: () => glide?.controller.getSelection()?.text ?? null,
   incomplete: () => glide?.controller.getSelection()?.incompletePages ?? null,
   registered: (page: number) => Boolean(glide?.controller.getPageLayout(page)),
@@ -77,4 +91,5 @@ const api = {
 export type ViewerHarness = typeof api;
 Object.assign(window, { v: api });
 await open(query.get("pdf") ?? "/samples/two-column-paper.pdf");
+if (query.has("late")) glide = attach();
 Object.assign(window, { ready: true });

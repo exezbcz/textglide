@@ -48,6 +48,7 @@ export class PageSelectionOverlay {
     this.svg.appendChild(this.fillGroup);
     this.svg.appendChild(this.markersGroup);
     this.host.appendChild(this.svg);
+    this.pageElement.setAttribute("data-textglide-page", "");
   }
 
   paint(
@@ -124,6 +125,7 @@ export class PageSelectionOverlay {
 
   destroy(): void {
     this.pageElement.removeAttribute("data-textglide-active");
+    this.pageElement.removeAttribute("data-textglide-page");
     this.svg.remove();
   }
 }

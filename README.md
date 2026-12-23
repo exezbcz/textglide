@@ -14,7 +14,7 @@ npm install textglide pdfjs-dist
 
 PDF.js puts invisible text over the page and lets the browser select it. That breaks down on technical documents:
 
-- **Equations** fill with overlapping boxes, one per glyph run.
+- **Equations** fill with a patchwork of boxes, one per glyph run.
 - **Blank space** stops the selection. Move the pointer beside a short line and it waits until you touch text again.
 - **PDFs exported from a browser** can light up math all over the page when you select one paragraph.
 - **Copied text** keeps the line breaks and hyphens of the printed page.
@@ -60,6 +60,7 @@ const unregister = selection.registerPage({
   items: textContent.items, // optional: exact letter positions and offsets into the PDF.js text
   styles: textContent.styles, // optional: places large TeX brackets correctly
   textDivs, // optional: the TextLayer's textDivs, one per item
+  overlayHost, // optional: an element exactly over the canvas, if pageElement is wider than the page, as in react-pdf
 });
 ```
 
@@ -134,6 +135,7 @@ Set `marginMarkers: true` to add a thin bar in the margin, in `--textglide-bar-c
 ## Known gaps
 
 - Formulas copy as characters, not LaTeX, and the parts of a fraction can come out in the wrong order. Dragging across a fraction can briefly step back a few characters.
+- A real hyphen at the end of a line is lost when the word is rejoined, so "full-width" can paste as "fullwidth".
 - Paragraph breaks in copied text are worked out from spacing. In math-heavy PDFs one can go missing.
 - Landscape pages with two columns are sometimes read straight across.
 - On pages with text turned by 90°, lines can be read in the wrong order.

@@ -68,6 +68,15 @@
   color: transparent;
 }
 
+/*
+ * The viewer in PDF.js 6 hides the browser's highlight and paints boxes of its own instead. Hide
+ * them on every page we draw on, painted or not: they outlive our outline by a frame when a new
+ * drag starts. Pages left to the viewer (a document that forbids copying) keep them.
+ */
+[data-textglide-page] .canvasWrapper > .selection {
+  display: none;
+}
+
 /* Unified single-contour SVG overlay */
 .textglide-overlay {
   position: absolute;

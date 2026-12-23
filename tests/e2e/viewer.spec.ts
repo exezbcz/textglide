@@ -29,6 +29,10 @@ async function dragText(page: Page, from: [number, string], to: [number, string]
   await page.mouse.up();
 }
 
+/** PDF.js 6 draws the selection as boxes of its own; older versions leave it to the browser. */
+const drawsItsOwnSelection = (page: Page) => page.evaluate(() => document.querySelector(".textLayer.selectionRendering") !== null);
+const pdfjsBoxes = (page: Page) => page.evaluate(() => window.v.pdfjsBoxes());
+
 /** What a real paste produces, so PDF.js's own copy listeners are in play. */
 async function paste(page: Page): Promise<string> {
   await page.keyboard.press("ControlOrMeta+c");
@@ -122,5 +126,64 @@ test.describe("attachTextglide on the stock PDFViewer", () => {
     await openViewer(page, "pdf=long:3&permissions&forbidCopy");
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => window.v.registered(1))).toBe(false);
+    if (await drawsItsOwnSelection(page)) {
+      await dragText(page, [1, "Page 1 line 1"], [1, "Page 1 line 3"]);
+      expect(await pdfjsBoxes(page), "PDF.js still shows what is selected").toEqual([1]);
+    }
+  });
+
+  // Without this, a class renamed in PDF.js would let the tests below pass while the boxes are back
+  test("PDF.js on its own paints boxes where these tests look for them", async ({ page }) => {
+    await openViewer(page, "pdf=long:3&native");
+    test.skip(!(await drawsItsOwnSelection(page)), "this version of PDF.js leaves the highlight to the browser");
+    await dragText(page, [1, "Page 1 line 1"], [1, "Page 1 line 3"]);
+    await expect.poll(() => pdfjsBoxes(page)).toEqual([1]);
+  });
+
+  for (const [when, query] of [
+    ["before the document opens", "pdf=long:3"],
+    ["once pages are on screen", "pdf=long:3&late"],
+  ]) {
+    test(`attached ${when}, PDF.js paints no boxes under the outline`, async ({ page }) => {
+      await openViewer(page, query);
+      await registered(page, 1);
+      const frames = () => page.evaluate(() => window.v.framesWithBoxes());
+      await dragText(page, [1, "Page 1 line 1"], [1, "Page 1 line 3"]);
+      await page.waitForTimeout(100);
+      expect(await page.evaluate(() => window.v.overlays())).toEqual([1]);
+      expect(await frames(), "in and after a drag").toBe(0);
+
+      await dragText(page, [1, "Page 1 line 2"], [1, "Page 1 line 5"]);
+      await page.waitForTimeout(100);
+      expect(await frames(), "in and after a second drag").toBe(0);
+
+      await page.keyboard.press("ControlOrMeta+a");
+      await expect.poll(() => page.evaluate(() => window.v.overlays().length)).toBeGreaterThan(1);
+      await page.waitForTimeout(100);
+      expect(await frames(), "after select all").toBe(0);
+
+      await page.evaluate(() => {
+        window.v.viewer.currentScale *= 1.4;
+      });
+      await page.waitForTimeout(500);
+      expect(await page.evaluate(() => window.v.overlays()), "still selected").toContain(1);
+      expect(await frames(), "through a zoom").toBe(0);
+
+      const line = await page.evaluate(() => window.v.box(1, "Page 1 line 1"));
+      await page.mouse.click(line!.x + 5, line!.y + line!.h / 2);
+      await page.waitForTimeout(100);
+      expect(await page.evaluate(() => window.v.overlays()), "cleared").toEqual([]);
+      expect(await frames(), "while it clears").toBe(0);
+    });
+  }
+
+  test("detach gives the highlight back to PDF.js", async ({ page }) => {
+    await openViewer(page, "pdf=long:3");
+    await registered(page, 1);
+    test.skip(!(await drawsItsOwnSelection(page)), "this version of PDF.js leaves the highlight to the browser");
+    await page.evaluate(() => window.v.detach());
+    await dragText(page, [1, "Page 1 line 1"], [1, "Page 1 line 3"]);
+    expect(await page.evaluate(() => window.v.overlays())).toEqual([]);
+    await expect.poll(() => pdfjsBoxes(page)).toEqual([1]);
   });
 });
