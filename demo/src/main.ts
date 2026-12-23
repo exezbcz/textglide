@@ -1,21 +1,42 @@
 import "./site.css";
 
-/** Clips load and play only while they are on screen. */
+/** Vercel counts visits on ondrejpulc.com. Copies of the page elsewhere, such as github.io, have no counter to load. */
+if (/(^|\.)ondrejpulc\.com$/.test(location.hostname)) {
+  const counter = document.createElement("script");
+  counter.src = "/_vercel/insights/script.js";
+  document.head.append(counter);
+}
+
+/** Clips load and play only while they are on screen. They are pictures that move, so they never get buttons. */
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const onScreen = new Set<HTMLVideoElement>();
+const play = () => {
+  if (calm.matches || document.hidden) return;
+  // Play fails when a clip leaves the screen before it loads, and in Low Power Mode. The still stays until the next try.
+  for (const video of onScreen) if (video.paused) void video.play().catch(() => {});
+};
 const watch = new IntersectionObserver(
   (entries) => {
     for (const { target, isIntersecting } of entries) {
       const video = target as HTMLVideoElement;
-      if (isIntersecting && !calm.matches) void video.play().catch(() => (video.controls = true));
-      else video.pause();
+      if (isIntersecting) onScreen.add(video);
+      else {
+        onScreen.delete(video);
+        video.pause();
+      }
     }
+    play();
   },
   { rootMargin: "120px" },
 );
 for (const video of document.querySelectorAll("video")) {
-  if (calm.matches) video.controls = true;
+  for (const change of ["playing", "pause"]) video.addEventListener(change, () => video.classList.toggle("moving", !video.paused));
   watch.observe(video);
 }
+// Coming back to the tab, and the first touch: the moment a phone in Low Power Mode allows clips to start.
+document.addEventListener("visibilitychange", play);
+document.addEventListener("pointerup", play);
+document.addEventListener("touchend", play);
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
   const label = button.querySelector(".copy-label")!;

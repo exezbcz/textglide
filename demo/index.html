@@ -61,21 +61,30 @@
             <h3>Drags stall in blank space</h3>
             <p class="mt-1.5 text-[15px] leading-normal text-pretty text-muted-foreground">With textglide it keeps following, line by line, and stays in its column.</p>
           </div>
-          <video class="w-full" muted loop playsinline preload="none" width="1280" height="960" poster="/media/columns.jpg" src="/media/columns.mp4" aria-label="A drag down the gap between two columns. PDF.js stops at the third line, textglide keeps going."></video>
+          <div class="recording">
+            <img src="/media/columns.jpg" width="1280" height="960" loading="lazy" alt="A drag down the gap between two columns. PDF.js stops at the third line, textglide keeps going." />
+            <video muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" src="/media/columns.mp4" aria-hidden="true"></video>
+          </div>
         </article>
         <article class="shell mt-3 grid items-center overflow-hidden p-0 md:grid-cols-[1fr_1.9fr]">
           <div class="p-6 pb-0 md:p-8">
             <h3>Math elsewhere lights up</h3>
             <p class="mt-1.5 text-[15px] leading-normal text-pretty text-muted-foreground">Common in PDFs exported from a browser. textglide stays on your paragraph.</p>
           </div>
-          <video class="w-full" muted loop playsinline preload="none" width="1280" height="960" poster="/media/elsewhere.jpg" src="/media/elsewhere.mp4" aria-label="Selecting one paragraph. PDF.js also highlights formulas further up the page, textglide only the paragraph."></video>
+          <div class="recording">
+            <img src="/media/elsewhere.jpg" width="1280" height="960" loading="lazy" alt="Selecting one paragraph. PDF.js also highlights formulas further up the page, textglide only the paragraph." />
+            <video muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" src="/media/elsewhere.mp4" aria-hidden="true"></video>
+          </div>
         </article>
         <article class="shell mt-3 grid items-center overflow-hidden p-0 md:grid-cols-[1fr_1.9fr]">
           <div class="p-6 pb-0 md:p-8">
             <h3>Line breaks stay on paste</h3>
             <p class="mt-1.5 text-[15px] leading-normal text-pretty text-muted-foreground">textglide joins printed line breaks and hyphenated words into paragraphs.</p>
           </div>
-          <video class="w-full" muted loop playsinline preload="none" width="1280" height="960" poster="/media/paste.jpg" src="/media/paste.mp4" aria-label="Copying a paragraph. From PDF.js it pastes with four line breaks and a split word, from textglide as one paragraph."></video>
+          <div class="recording">
+            <img src="/media/paste.jpg" width="1280" height="960" loading="lazy" alt="Copying a paragraph. From PDF.js it pastes with four line breaks and a split word, from textglide as one paragraph." />
+            <video muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" src="/media/paste.mp4" aria-hidden="true"></video>
+          </div>
         </article>
         </section>
 

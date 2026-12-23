@@ -60,6 +60,29 @@
   border-radius: 16px;
   background: var(--surface-inset);
 }
+/*
+ * A recorded clip behaves like a picture: nothing to press, pause or select.
+ * The video lies over a still and shows only while it moves, so a browser's own play button never appears.
+ */
+@utility recording {
+  position: relative;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  & > * {
+    width: 100%;
+    pointer-events: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  & video {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    opacity: 0;
+    &.moving { opacity: 1; }
+  }
+}
 @utility button {
   display: inline-flex;
   height: 36px;
