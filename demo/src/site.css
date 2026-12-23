@@ -99,6 +99,12 @@
   &:hover { background-image: var(--button-hover); }
   &:active { scale: 0.97; }
 }
+@utility button-dark {
+  --button: linear-gradient(0deg, #1c1c1c 0%, #3a3a3a 100%);
+  --button-hover: linear-gradient(0deg, #2a2a2a 0%, #484848 100%);
+  --button-edge: #1c1c1c;
+  color: #fff;
+}
 @utility button-quiet {
   display: inline-flex;
   height: 28px;

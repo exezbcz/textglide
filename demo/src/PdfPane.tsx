@@ -71,12 +71,12 @@ export function PdfPane({
   className?: string;
 }) {
   const [controller, setController] = useState<PdfSelectionController | null>(null);
-  const [width, setWidth] = useState(0);
+  const [room, setRoom] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     const scroller = scrollerRef.current!;
     let timer = 0;
-    const measure = () => scroller.clientWidth && setWidth(scroller.clientWidth);
+    const measure = () => scroller.clientWidth && setRoom({ width: scroller.clientWidth, height: scroller.clientHeight });
     const watch = new ResizeObserver(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(measure, 120);
@@ -101,8 +101,10 @@ export function PdfPane({
 
   useEffect(() => controller?.reset(), [pdf, controller]);
 
-  // The first page fills the pane, so a small sample is as easy to read as a full-size one
-  const scale = pdf && width ? width / pdf.pageSizes[0].width : 0;
+  // One page fits the pane whole, so there is nothing to scroll. More pages fill its width and scroll.
+  const first = pdf?.pageSizes[0];
+  const single = !pdf || pdf.pageSizes.length === 1;
+  const scale = first && room.width ? Math.min(room.width / first.width, single ? room.height / first.height : Infinity) : 0;
   return (
     <Shell className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
       <div className="flex h-9 shrink-0 items-center gap-1.5 px-3 text-[13px] font-medium">
@@ -110,9 +112,10 @@ export function PdfPane({
         {SIDES[side].title}
       </div>
       <Panel className="min-h-0 flex-1 overflow-hidden">
-        <div ref={scrollerRef} data-side={side} className="pane h-full overflow-auto" onScroll={(e) => onScroll(e.currentTarget)}>
+        {/* Never a scrollbar that comes and goes: it changes the width the page is drawn to fit, which would redraw it forever */}
+        <div ref={scrollerRef} data-side={side} className={cn("pane h-full", single ? "overflow-hidden" : "overflow-x-auto overflow-y-scroll")} onScroll={(e) => onScroll(e.currentTarget)}>
           {pdf && scale > 0 && (side === "pdfjs" || controller) && (
-            <div className="flex flex-col gap-1.5 bg-surface">
+            <div className={cn("flex flex-col", single ? "h-full items-center justify-center" : "gap-1.5 bg-surface")}>
               {pdf.pageSizes.map((_, i) => (
                 <Page key={i} pdf={pdf} number={i + 1} scale={scale} controller={controller} onReady={onPageReady} />
               ))}
