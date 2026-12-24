@@ -30,17 +30,18 @@ const RTL_LETTER_RE = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u;
  */
 function collectDirectTextSpans(textLayer: HTMLElement): HTMLElement[] {
   const spans: HTMLElement[] = [];
-  const visit = (parent: HTMLElement) => {
-    for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
-      if (!(child instanceof HTMLElement)) continue;
-      if (child.classList.contains("markedContent")) {
-        visit(child);
-      } else if (child.tagName === "SPAN") {
-        spans.push(child);
-      }
+  // Without recursion: a PDF may nest marked content as deep as it likes
+  let child = textLayer.firstElementChild;
+  while (child) {
+    const marked = child.classList.contains("markedContent");
+    if (!marked && child.tagName === "SPAN") spans.push(child as HTMLElement);
+    let next: Element | null = (marked && child.firstElementChild) || child.nextElementSibling;
+    while (!next && child.parentElement && child.parentElement !== textLayer) {
+      child = child.parentElement;
+      next = child.nextElementSibling;
     }
-  };
-  visit(textLayer);
+    child = next;
+  }
   return spans;
 }
 
@@ -130,8 +131,9 @@ export function measurePageFromDom(
 
           const item = options.items?.[itemIndex];
           // Only for a span that still holds its whole item: search highlights split it up
-          if (item?.fontName && item.width && item.height && data === item.str && !rtl && ownRotate % 90 === 0 && !RTL_LETTER_RE.test(data)) {
-            raw.font = { name: item.fontName, widthEm: item.width / item.height };
+          const widthEm = item?.width && item.height ? item.width / item.height : 0;
+          if (item?.fontName && widthEm > 0 && widthEm < Infinity && data === item.str && !rtl && ownRotate % 90 === 0 && !RTL_LETTER_RE.test(data)) {
+            raw.font = { name: item.fontName, widthEm };
           }
           const style = item?.fontName ? options.styles?.[item.fontName] : undefined;
           // The span box is one font size tall; a Range box adds the fallback font's own line gap.
@@ -170,11 +172,13 @@ export function measurePageFromDom(
   return { layout, dom: { nodesByRun } };
 }
 
+/** Whether a run starts at its right end, or at its bottom when it is vertical. */
+export const runsBackwards = (run: LayoutRun): boolean => run.rtl !== (Math.round(run.angle / 90) % 4 === (run.vertical ? 3 : 2));
+
 /** The part of a run between two points along its reading direction, each from 0 to 1. */
 function runPart(run: LayoutRun, from: number, to: number): NormalizedRect {
   const { x, y, width, height } = run.rect;
-  const upward = run.vertical && Math.round(run.angle / 90) % 4 === 3;
-  const start = run.rtl !== upward ? 1 - to : from;
+  const start = runsBackwards(run) ? 1 - to : from;
   return run.vertical
     ? { x, y: y + height * start, width, height: height * (to - from) }
     : { x: x + width * start, y, width: width * (to - from), height };
@@ -195,7 +199,8 @@ export function ensureGraphemeRects(
   const offsets = (run.graphemeOffsets ??= graphemeOffsets(run.text));
   const count = Math.max(0, offsets.length - 1);
   // The live span of a hanging glyph sits above the ink that `run.rect` already covers.
-  const live = node?.isConnected && !run.hanging ? node : null;
+  // One that the host has cut up in place no longer holds the run.
+  const live = node?.isConnected && !run.hanging && node.length >= run.text.length ? node : null;
   const cached = run.graphemeRects?.length === count ? run.graphemeRects : null;
   if (cached && !(run.awaitsFont && live)) return { offsets, rects: cached };
 

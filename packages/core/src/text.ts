@@ -99,27 +99,28 @@ const DOTLESS_BASE: Record<string, string> = {
 // Acute accent only combines with vowels/consonants that legitimately take acute (avoids turning English `it´s` into `itś`!)
 const ACUTE_BASES = new Set("AEIOUYaeiouyCcLlNnRrSsZz\u0131");
 const ENGLISH_APOSTROPHE_RE = /([A-Za-z])\u00B4([stmd]|re|ve|ll)(?![A-Za-z])/gu;
-const SPLIT_ACCENT_BEFORE_RE = /([\u02C7\u00B4\u02DA\u00A8\u02C6\u02DC\u00AF])([A-Za-z\u0131\u0237])/gu;
-const SPLIT_ACCENT_AFTER_RE = /([A-Za-z\u0131\u0237])([\u02C7\u00B4\u02DA\u00A8\u02C6\u02DC\u00AF])(?![A-Za-z\u0131\u0237])/gu;
+// Formulas have their hats on Greek letters and ℓ too
+const SPLIT_ACCENT_BEFORE_RE = /([\u02C7\u00B4\u02DA\u00A8\u02C6\u02DC\u00AF])([A-Za-z\u0131\u0237]|(?<=[\u02C6\u02DC\u00AF])[Α-Ωα-ωϕϑϵℓ])/gu;
+const SPLIT_ACCENT_AFTER_RE = /([A-Za-z\u0131\u0237])([\u02DA\u00A8]|[\u02C7\u00B4\u02C6\u02DC\u00AF](?![A-Za-z\u0131\u0237]))/gu;
+
+/** The letter with its accent. A hat, a tilde or a bar may stand on any letter, as in p̂, the others only on letters that have them. */
+function accented(base: string, mark: string): string | null {
+  if (mark === "\u00B4" && !ACUTE_BASES.has(base)) return null;
+  const letter = ((DOTLESS_BASE[base] ?? base) + SPACING_TO_COMBINING[mark]).normalize("NFC");
+  return letter.length === 1 || !"\u02C7\u02DA\u00A8".includes(mark) ? letter : null;
+}
 
 export function normalizePdfText(text: string): string {
   let out = text.replace(LIGATURE_RE, (m) => LIGATURE_MAP[m] ?? m);
   // Preserve acute used as apostrophe in English contractions (e.g. "it´s" -> "it's")
-  out = out.replace(ENGLISH_APOSTROPHE_RE, "$1'$2");
-  // 1. TeX \accent places spacing diacritic BEFORE its base letter
-  out = out.replace(SPLIT_ACCENT_BEFORE_RE, (full, mark: string, base: string) => {
-    if (mark === "\u00B4" && !ACUTE_BASES.has(base)) return full;
-    const comb = SPACING_TO_COMBINING[mark];
-    const cleanBase = DOTLESS_BASE[base] ?? base;
-    return comb ? (cleanBase + comb).normalize("NFC") : full;
-  });
-  // 2. Fallback for engines placing spacing accent AFTER base at span end
-  out = out.replace(SPLIT_ACCENT_AFTER_RE, (full, base: string, mark: string) => {
-    if (mark === "\u00B4" && !ACUTE_BASES.has(base)) return full;
-    const comb = SPACING_TO_COMBINING[mark];
-    const cleanBase = DOTLESS_BASE[base] ?? base;
-    return comb ? (cleanBase + comb).normalize("NFC") : full;
-  });
+  // unless other letters have theirs apart too, as in "by´c": then "co´s" is no contraction either
+  if (!/\p{L}\u00B4(?!(?:s|t|m|d|re|ve|ll)(?!\p{L}))[aceilnorsuyz]/u.test(out)) out = out.replace(ENGLISH_APOSTROPHE_RE, "$1'$2");
+  // 1. Between a vowel and a consonant two dots belong to the vowel: "Universita¨t"
+  out = out.replace(/([AEIOUaeiou])\u00A8(?=[B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z])/gu, (_, base: string) => accented(base, "\u00A8")!);
+  // 2. TeX \accent places spacing diacritic BEFORE its base letter
+  out = out.replace(SPLIT_ACCENT_BEFORE_RE, (full, mark: string, base: string) => accented(base, mark) ?? full);
+  // 3. Others place it AFTER, at the end of a word or before a letter that never has it
+  out = out.replace(SPLIT_ACCENT_AFTER_RE, (full, base: string, mark: string) => accented(base, mark) ?? full);
   return out.normalize("NFC");
 }
 
@@ -173,18 +174,10 @@ export function computeUtf16Ranges(
   };
 }
 
-const LOWER_LETTER_RE = /\p{Ll}/u;
-const HYPHEN_CHARS = new Set(["-", "\u00AD", "\u2010"]);
 const SENTENCE_END_CHARS = new Set([".", "!", "?", ":", '"', "'", ")", "]"]);
 
-function endsWithLowerHyphen(text: string): boolean {
-  if (text.length < 2) return false;
-  return HYPHEN_CHARS.has(text[text.length - 1]) && LOWER_LETTER_RE.test(text[text.length - 2]);
-}
-
-function startsWithLower(text: string): boolean {
-  return text.length > 0 && LOWER_LETTER_RE.test(text[0]);
-}
+/** Whether a word may have been broken here. No typesetter leaves a single letter behind, so "p-value" keeps its hyphen. */
+const endsWithLowerHyphen = (text: string): boolean => /(?:\p{L}\p{M}*\p{Ll}\p{M}*|[ﬀ-ﬆ])[-\u2010]$/u.test(text.slice(-8));
 
 function isWsCode(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13 || code === 160;
@@ -202,6 +195,25 @@ export type ExtractTextOptions = {
   dehyphenate?: boolean;
   normalizeUnicode?: boolean;
 };
+
+/** Chinese and Japanese are written without spaces. Korean has them. */
+const CJK_END_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]$/u;
+const CJK_START_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]/u;
+
+/** Two lines of one paragraph as one. */
+function joinLines(before: string, next: string, dehyphenate: boolean): string {
+  // Some programs write the space of the line break as well: "algo- "
+  const text = /[\p{L}\p{N}]\p{M}*[-\u2010\u00AD]\s+$/u.test(before.slice(-12)) ? before.trimEnd() : before;
+  // A soft hyphen is there for the line break alone
+  if (dehyphenate && text.endsWith("\u00AD") && /^[\p{L}\p{N}]/u.test(next)) return text.slice(0, -1) + next;
+  // As in "pre- and post-training"
+  if (/^(?:and|or|to|und|oder|bis)\s/u.test(next) && /[\p{L}\p{N}][-\u2010]$/u.test(text.slice(-4))) return `${text} ${next}`;
+  if (dehyphenate && endsWithLowerHyphen(text) && /^\p{Ll}/u.test(next)) return text.slice(0, -1) + next;
+  // A hyphen that stays belongs to the word, as in "p-value", "COVID-19" or "1990-1995"
+  const compound = dehyphenate && /[\p{L}\p{N}]\p{M}*[-\u2010]$/u.test(text.slice(-8)) && /^[\p{L}\p{N}]/u.test(next);
+  const chinese = CJK_END_RE.test(text.slice(-2)) && CJK_START_RE.test(next);
+  return text + (!text || compound || chinese || endsWithWhitespace(text) || /^\s/u.test(next) ? "" : " ") + next;
+}
 
 /**
  * Reconstruct clean human-readable text from a reading-order slice on one page.
@@ -258,12 +270,7 @@ export function extractSliceText(
             nextBlock && nextLine ? nextLine.rect.x - nextBlock.rect.x >= layout.medianEm * 0.9 : false;
 
           if (isColumnContinuation && !nextIndented && !endsWithSentencePunct(clean.trimEnd())) {
-            if (dehyphenate && endsWithLowerHyphen(clean) && startsWithLower(trimmedPart)) {
-              clean = clean.slice(0, -1) + trimmedPart;
-            } else {
-              if (clean.length && !endsWithWhitespace(clean) && !/^\s/u.test(trimmedPart)) clean += " ";
-              clean += trimmedPart;
-            }
+            clean = joinLines(clean, trimmedPart, dehyphenate);
             prevRun = run;
             return;
           }
@@ -285,13 +292,7 @@ export function extractSliceText(
         }
 
         if (!sameLine) {
-          const trimmedPart = part.replace(/^[ \t]+/u, "");
-          if (dehyphenate && endsWithLowerHyphen(clean) && startsWithLower(trimmedPart)) {
-            clean = clean.slice(0, -1) + trimmedPart;
-          } else {
-            if (clean.length && !endsWithWhitespace(clean) && !/^\s/u.test(trimmedPart)) clean += " ";
-            clean += trimmedPart;
-          }
+          clean = joinLines(clean, part.replace(/^[ \t]+/u, ""), dehyphenate);
           prevRun = run;
           return;
         }
@@ -330,13 +331,8 @@ export function joinMultiPageText(pageTexts: readonly string[], dehyphenate = tr
       result = piece;
       continue;
     }
-    if (dehyphenate && endsWithLowerHyphen(result) && startsWithLower(piece)) {
-      result = result.slice(0, -1) + piece;
-    } else if (endsWithSentencePunct(result) || result.endsWith("$$") || piece.startsWith("$$")) {
-      result += "\n\n" + piece;
-    } else {
-      result += " " + piece;
-    }
+    if (endsWithSentencePunct(result) || result.endsWith("$$") || piece.startsWith("$$")) result += "\n\n" + piece;
+    else result = joinLines(result, piece, dehyphenate);
   }
   return result;
 }

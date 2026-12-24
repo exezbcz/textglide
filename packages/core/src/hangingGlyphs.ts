@@ -193,6 +193,11 @@ export function placeHangingGlyphs<T extends Placeable>(
   aspect: number,
 ): void {
   const moves: Array<{ run: T; rect: NormalizedRect }> = [];
+  // The text around them, from the top down by baseline
+  const text = runs
+    .filter((run) => !found.has(run) && (run.angle ?? 0) === 0)
+    .map(({ rect }) => ({ rect, at: rect.y + rect.height * baseline }))
+    .sort((a, b) => a.at - b.at);
 
   for (const [run, glyph] of found) {
     const angle = (((run.angle ?? 0) % 360) + 360) % 360;
@@ -200,7 +205,7 @@ export function placeHangingGlyphs<T extends Placeable>(
     const quarter = angle / 90;
     let size: HangingGlyph["sizes"][number] | null = glyph.sizes[0];
     if (!glyph.certain || glyph.sizes.length > 1) {
-      const confirmed = quarter === 0 ? sizeFromNeighbours(run, glyph, runs, found, baseline, aspect) : null;
+      const confirmed = quarter === 0 ? sizeFromNeighbours(run, glyph, text, baseline, aspect) : null;
       size = confirmed ?? (glyph.certain ? size : null);
     }
     if (!size) continue;
@@ -244,11 +249,10 @@ export function placeHangingGlyphs<T extends Placeable>(
  * when TeX centred it. An ordinary bracket shares its baseline with the text beside it, and
  * other text would collide with it if it were moved down.
  */
-function sizeFromNeighbours<T extends Placeable>(
-  run: T,
+function sizeFromNeighbours(
+  run: Placeable,
   { em, sizes, centred }: Found,
-  runs: readonly T[],
-  found: ReadonlyMap<T, unknown>,
+  text: ReadonlyArray<{ rect: NormalizedRect; at: number }>,
   baseline: number,
   aspect: number,
 ): HangingGlyph["sizes"][number] | null {
@@ -257,12 +261,17 @@ function sizeFromNeighbours<T extends Placeable>(
   let best: HangingGlyph["sizes"][number] | null = null;
   let bestError = 0.12;
   let collision = Infinity;
-  for (const other of runs) {
-    if (other === run || found.has(other) || (other.angle ?? 0) !== 0) continue;
+  let [from, to] = [0, text.length];
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if (text[middle].at < own - 0.12 * em) from = middle + 1;
+    else to = middle;
+  }
+  for (let i = from; i < text.length && text[i].at <= own + 3 * em; i++) {
+    const other = text[i];
     // Text beside a bracket is full size; a radicand may be set in script size.
     if (other.rect.height < em * (centred ? 0.85 : 0.6)) continue;
-    const drop = (other.rect.y + other.rect.height * baseline - own) / em;
-    if (drop < -0.12 || drop > 3) continue;
+    const drop = (other.at - own) / em;
     const after = (other.rect.x - (run.rect.x + run.rect.width)) / xEm;
     const gap = Math.max(after, (run.rect.x - (other.rect.x + other.rect.width)) / xEm);
     if (!centred) {

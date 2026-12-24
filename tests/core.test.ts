@@ -184,6 +184,27 @@ test("Clean text extraction normalizes ligatures, split accents, de-hyphenates w
   assert.equal(joinMultiPageText(["we get", "$$x = 1$$", "and so on"]), "we get\n\n$$x = 1$$\n\nand so on");
 });
 
+test("a hyphen after a single letter is a real one, so it stays when the line is rejoined", () => {
+  const wrapped = (first: string, second: string) => {
+    const layout = buildPageLayout(1, [first, second].map((text, i) => ({ itemIndex: i, text, rect: { x: 0.1, y: 0.2 + i * 0.022, width: 0.5, height: 0.018 } })));
+    return extractSliceText(layout, 0, 0, 1, second.length).text;
+  };
+  // No typesetter breaks a word after its first letter
+  assert.equal(wrapped("we report the p-", "value of the test"), "we report the p-value of the test");
+  assert.equal(wrapped("clusters found by k-", "means on the data"), "clusters found by k-means on the data");
+  assert.equal(wrapped("n-", "dimensional space"), "n-dimensional space");
+  assert.equal(wrapped("a word like in-", "terpolation"), "a word like interpolation");
+  assert.equal(joinMultiPageText(["we report the p-", "value"]), "we report the p-value");
+  // Nor does a hyphen that stays get a space after it
+  assert.equal(wrapped("between 1990-", "1995 and"), "between 1990-1995 and");
+  assert.equal(wrapped("the COVID-", "19 data"), "the COVID-19 data");
+  assert.equal(wrapped("a non-", "Euclidean space"), "a non-Euclidean space");
+  assert.equal(wrapped("a dash -", "like this"), "a dash - like this");
+  // One that waits for a later word is no compound
+  assert.equal(wrapped("the T-", "and D-optimality"), "the T- and D-optimality");
+  assert.equal(wrapped("both pre-", "and post-training"), "both pre- and post-training");
+});
+
 test("computePageHighlightRects respects partial endpoint runs as unselected obstacles", () => {
   const raw: RawPositionedRun[] = [
     { itemIndex: 0, text: "Unselected prefix selected tail", rect: { x: 0.1, y: 0.2, width: 0.6, height: 0.02 } },

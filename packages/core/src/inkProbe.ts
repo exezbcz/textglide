@@ -236,6 +236,8 @@ export function classifyInkPixels(
     const vr = r - pr;
     const vg = g - pg;
     const vb = b - pb;
+    // Two colours can cancel out to that of the paper
+    if (Math.hypot(vr, vg, vb) < 1e-3) continue;
     let label = matchColor(vr, vg, vb);
     if (!label && dirs.length < MAX_LEARNED_COLORS) {
       const len = Math.hypot(vr, vg, vb);
@@ -327,8 +329,9 @@ export function getVectorInkMask(
       : null;
   if (existing && (!existing.provisional || now() < existing.retryAt)) return existing;
 
-  const data = readCanvasPixels(canvas, w, h);
-  if (!data) return existing;
+  // A canvas that can't be read, such as one with an image from elsewhere, counts as empty.
+  // Then it is tried again a few times like one that isn't painted yet, and not on every move of the pointer.
+  const data = readCanvasPixels(canvas, w, h) ?? new Uint8ClampedArray(w * h * 4);
 
   const boxes =
     existing?.boxes ??
@@ -379,7 +382,9 @@ export function expandRectsToVectorInk(
   layout: PageLayout,
   unselectedObstacles: readonly NormalizedRect[] = [],
 ): NormalizedRect[] {
-  if (!rects.length || !canvas) return rects as NormalizedRect[];
+  // On a page lying on its side the brackets are above and below, and what is beside a line is a fraction bar.
+  // A selection in thousands of pieces is a drawing.
+  if (!rects.length || rects.length > 2000 || !canvas || layout.mainRotation % 180 !== 0) return rects as NormalizedRect[];
 
   const mask = getVectorInkMask(canvas, pageSize, layout);
   if (!mask) return rects as NormalizedRect[];

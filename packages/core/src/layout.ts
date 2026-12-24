@@ -1,10 +1,12 @@
 import {
+  isValidRect,
   normalizeCardinalRotation,
   overlap1d,
   rectBottom,
   rectRight,
-  unrotateRect,
+  unionRect,
   unionRects,
+  unrotateRect,
 } from "./geometry.ts";
 import { hangingGlyph, placeHangingGlyphs, type BracketSide, type HangingGlyph } from "./hangingGlyphs.ts";
 import { buildUtf16Prefixes } from "./text.ts";
@@ -82,12 +84,13 @@ function classifyBackgroundRuns(runs: InternalRun[], medianEm: number): void {
 
     // 1. Large diagonal watermark (e.g. tilted "CONFIDENTIAL" behind body prose)
     if (run.rotated && (maxDim > 0.34 || em > medianEm * 3.5)) {
-      const overlapsBodyCount = normalHorizontal.reduce((acc, other) => {
-        if (other === run) return acc;
+      let overlapsBodyCount = 0;
+      for (const other of normalHorizontal) {
+        if (maxDim > 0.42 || overlapsBodyCount >= 2) break;
         const ovX = overlap1d(run.rect.x, rectRight(run.rect), other.rect.x, rectRight(other.rect));
         const ovY = overlap1d(run.rect.y, rectBottom(run.rect), other.rect.y, rectBottom(other.rect));
-        return acc + (ovX > 0 && ovY > 0 ? 1 : 0);
-      }, 0);
+        if (ovX > 0 && ovY > 0) overlapsBodyCount++;
+      }
       if (maxDim > 0.42 || overlapsBodyCount >= 2) {
         run.isBackground = true;
         continue;
@@ -98,6 +101,7 @@ function classifyBackgroundRuns(runs: InternalRun[], medianEm: number): void {
     if (!run.vertical && !run.rotated && em > medianEm * 3.8 && run.text.trim().length <= 24) {
       let overlapsBodyCount = 0;
       for (const other of normalHorizontal) {
+        if (overlapsBodyCount >= 2) break;
         if (other === run || other.rect.height > medianEm * 2) continue;
         const ovX = overlap1d(run.rect.x, rectRight(run.rect), other.rect.x, rectRight(other.rect));
         const ovY = overlap1d(run.rect.y, rectBottom(run.rect), other.rect.y, rectBottom(other.rect));
@@ -152,6 +156,18 @@ function findHorizontalCut(runs: readonly InternalRun[], medianEm: number): numb
   return bestCut;
 }
 
+/** An amount, a year or a share, maybe with a unit: "1,234 CZK", "(12.5%)", "–". */
+const isFigure = ({ text }: InternalRun) =>
+  /^\s*(?:(?:\p{Lu}{3}\s)?[^\p{L}\p{N}]*\p{Nd}|[-–—]\s*$)/u.test(text) && text.replace(/[^\p{L}]/gu, "").length <= 4;
+
+/** Whether one side holds figures that belong to the words beside them, as in a balance sheet. That is a table, not a column. */
+function holdsFigures(side: readonly InternalRun[], words: readonly InternalRun[]): boolean {
+  const matched = side.filter(
+    (run) => isFigure(run) && words.some(({ rect }) => overlap1d(rect.y, rectBottom(rect), run.rect.y, rectBottom(run.rect)) > run.rect.height * 0.5),
+  );
+  return matched.length >= side.length * 0.75;
+}
+
 function findColumnCut(runs: readonly InternalRun[], medianEm: number): number | null {
   if (runs.length < 6) return null;
   const bounds = unionRects(runs.map((r) => r.rect));
@@ -192,6 +208,7 @@ function findColumnCut(runs: readonly InternalRun[], medianEm: number): number |
 
     const yOverlap = overlap1d(leftBox.y, rectBottom(leftBox), rightBox.y, rectBottom(rightBox));
     if (yOverlap < medianEm * 2.0) continue;
+    if (holdsFigures(rightRuns, leftRuns) || holdsFigures(leftRuns, rightRuns)) continue;
 
     const balance = Math.min(leftBox.width, rightBox.width) / Math.max(leftBox.width, rightBox.width);
     const score = gap * (0.5 + balance);
@@ -295,7 +312,7 @@ function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): Inter
   const nonSpanningRuns: InternalRun[] = [];
   for (const pl of provLines) {
     if (!lineSpansAcross(pl.runs, approxCenter, medianEm)) {
-      nonSpanningRuns.push(...pl.runs);
+      for (const run of pl.runs) nonSpanningRuns.push(run);
     }
   }
 
@@ -356,6 +373,29 @@ function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): Inter
   }
 
   return [runs];
+}
+
+/** Numbers and signs have no direction of their own, so they don't count. */
+function isRtlLine(runs: readonly InternalRun[]): boolean {
+  const rtl = runs.filter((r) => r.rtl).length;
+  return rtl > 0 && rtl > runs.filter((r) => r.rtl || /\p{L}/u.test(r.text)).length / 2;
+}
+
+const LONE_ACCENT_RE = /^\s*[ˇ´˚¨ˆ˜`¯]\s*$/u;
+
+/**
+ * Where a run starts for the order of a line. TeX prints Č from two glyphs when its font has none, and the
+ * accent of a wide capital starts further right than the word does. It still comes before that word.
+ */
+function startInLine(run: InternalRun, line: readonly InternalRun[]): number {
+  const { x, width } = run.rect;
+  if (!LONE_ACCENT_RE.test(run.text)) return x;
+  let base = -Infinity;
+  for (const { rect, text } of line) {
+    const firstLetter = Math.min(rect.width, (rect.width / text.length) * 1.8);
+    if (rect.x > base && rect.x < x && x + width / 2 < rect.x + firstLetter && /^\p{L}/u.test(text)) base = rect.x;
+  }
+  return base > -Infinity ? base - 1e-9 : x;
 }
 
 /**
@@ -487,16 +527,19 @@ function clusterBlockLines(
     }
   }
 
-  clusters.sort((a, b) => a.crossStart - b.crossStart);
+  const readsUpward = (runs: InternalRun[]) => vertical && runs.filter((r) => Math.round(r.angle / 90) % 4 === 3).length > runs.length / 2;
+  // Text turned to the right has its first line on the right, and so has vertical Chinese or Japanese
+  const fromRight = vertical && !readsUpward(blockRuns);
+  clusters.sort((a, b) => (fromRight ? b.crossStart - a.crossStart : a.crossStart - b.crossStart));
   return clusters.map((cluster) => {
-    const rtlMajority = cluster.runs.filter((r) => r.rtl).length > cluster.runs.length / 2;
-    const is270 =
-      vertical && cluster.runs.filter((r) => Math.round(r.angle / 90) % 4 === 3).length > cluster.runs.length / 2;
+    const rtlMajority = isRtlLine(cluster.runs);
+    const is270 = readsUpward(cluster.runs);
+    const starts = new Map(cluster.runs.map((r) => [r, startInLine(r, cluster.runs)]));
     return cluster.runs.sort((a, b) => {
       if (vertical) {
         return is270 ? b.rect.y - a.rect.y || a.rect.x - b.rect.x : a.rect.y - b.rect.y || a.rect.x - b.rect.x;
       }
-      return rtlMajority ? b.rect.x - a.rect.x || a.rect.y - b.rect.y : a.rect.x - b.rect.x || a.rect.y - b.rect.y;
+      return rtlMajority ? b.rect.x - a.rect.x || a.rect.y - b.rect.y : starts.get(a)! - starts.get(b)! || a.rect.y - b.rect.y;
     });
   });
 }
@@ -533,11 +576,12 @@ function groupBracketedRows(runs: InternalRun[], medianEm: number): InternalRun[
   // Rightmost opener first, so an inner pair is grouped before the pair around it.
   const openers = closers.length ? stackBrackets(runs, "open", medianEm).sort((a, b) => b.rect.x - a.rect.x) : [];
   let current = runs;
+  const taken = new Set<InternalRun>();
 
   for (const open of openers) {
     let close: BracketStack | null = null;
     for (const c of closers) {
-      if (c.rect.x < rectRight(open.rect) - medianEm * 0.3) continue;
+      if (c.runs.some((r) => taken.has(r)) || c.rect.x < rectRight(open.rect) - medianEm * 0.3) continue;
       if (Math.abs(c.rect.y - open.rect.y) > medianEm * 0.3) continue;
       if (Math.abs(c.rect.height - open.rect.height) > medianEm * 0.3) continue;
       if (!close || c.rect.x < close.rect.x) close = c;
@@ -556,6 +600,7 @@ function groupBracketedRows(runs: InternalRun[], medianEm: number): InternalRun[
     if (rows.length < 2) continue;
 
     const members = new Set([...ends, ...inside]);
+    for (const r of members) taken.add(r);
     const group: InternalRun = {
       ...open.runs[0],
       bracket: undefined,
@@ -582,28 +627,31 @@ function limitsBeside(
   const spread = (a: NormalizedRect, b: NormalizedRect) => Math.max(a.x - rectRight(b), b.x - rectRight(a));
   let edge = operator;
   for (;;) {
-    const row = [...small].filter(
+    const row = new Set([...small].filter(
       ({ rect }) =>
         spread(rect, operator) < 0 &&
         Math.abs(side === "below" ? rect.y - rectBottom(edge) : edge.y - rectBottom(rect)) < medianEm * 0.45,
-    );
-    if (!row.length) return limits;
+    ));
+    if (!row.size) return limits;
     // Take in the parts of a limit wider than its operator. Any text it touches is the line it belongs to.
-    let box = unionRects(row.map((r) => r.rect));
-    for (let i = 0; i < runs.length; i++) {
-      const { rect } = runs[i];
-      if (row.includes(runs[i]) || runs[i].hanging) continue;
-      if (overlap1d(rect.y, rectBottom(rect), box.y, rectBottom(box)) < rect.height * 0.3) continue;
-      if (spread(rect, box) > operator.width * 0.1) continue;
-      if (!small.has(runs[i])) return limits;
-      row.push(runs[i]);
-      box = unionRects([box, rect]);
-      i = -1;
+    let box = unionRects([...row].map((r) => r.rect));
+    // Forth and back until nothing is added, so that a long row takes two rounds and not one for each part
+    for (let size = 0, step = 1; size !== row.size; step = -step) {
+      size = row.size;
+      for (let i = step > 0 ? 0 : runs.length - 1; i >= 0 && i < runs.length; i += step) {
+        const { rect } = runs[i];
+        if (row.has(runs[i]) || runs[i].hanging) continue;
+        if (overlap1d(rect.y, rectBottom(rect), box.y, rectBottom(box)) < rect.height * 0.3) continue;
+        if (spread(rect, box) > operator.width * 0.1) continue;
+        if (!small.has(runs[i])) return limits;
+        row.add(runs[i]);
+        box = unionRect(box, rect);
+      }
     }
     if (Math.abs(box.x + box.width / 2 - operator.x - operator.width / 2) > operator.width * 0.25) return limits;
-    limits.push(...row);
+    for (const r of row) limits.push(r);
     edge = box;
-    small = new Set([...small].filter((r) => !row.includes(r)));
+    small = new Set([...small].filter((r) => !row.has(r)));
   }
 }
 
@@ -702,15 +750,16 @@ export function buildPageLayout(
 
   const usable: InternalRun[] = [];
   const rawHeights: number[] = [];
+  const turnedHeights: number[] = [];
 
   for (const raw of rawRuns) {
     if (!raw.text.length || !raw.text.trim()) continue;
-    if (!(raw.rect.width > 0 && raw.rect.height > 0)) continue;
-    const angle = (((raw.angle ?? 0) % 360) + 360) % 360;
+    if (!isValidRect(raw.rect)) continue;
+    const angle = Number.isFinite(raw.angle) ? ((raw.angle! % 360) + 360) % 360 : 0;
     const vertical = Math.round(angle / 90) % 2 !== 0;
     const rotated = angle % 90 !== 0;
     const em = vertical ? raw.rect.width : raw.rect.height;
-    if (!rotated && !vertical && !raw.hanging && em > 0) rawHeights.push(em);
+    if (!rotated && !raw.hanging) (vertical ? turnedHeights : rawHeights).push(em);
     usable.push({
       itemIndex: raw.itemIndex,
       sourceOffset: raw.sourceOffset ?? 0,
@@ -728,7 +777,7 @@ export function buildPageLayout(
     });
   }
 
-  const medianEm = median(rawHeights, 0.016);
+  const medianEm = median(rawHeights.length ? rawHeights : turnedHeights, 0.016);
   classifyBackgroundRuns(usable, medianEm);
 
   const horizontalRuns = usable.filter((r) => !r.vertical && !r.isBackground);
@@ -762,7 +811,8 @@ export function buildPageLayout(
     const blockLineIds: number[] = [];
     const blockParagraphIds: number[] = [];
     const blockRunIndices: number[] = [];
-    const blockLeft = Math.min(...block.runs.map((r) => r.rect.x));
+    const blockBox = unionRects(block.runs.map((r) => r.rect));
+    const blockLeft = blockBox.x;
 
     let curParaLineIds: number[] = [];
     let curParaRunIndices: number[] = [];
@@ -793,7 +843,7 @@ export function buildPageLayout(
       const runStarts = new Int32Array(lineRuns.length);
       let stitchedText = "";
       let prevRunRect: NormalizedRect | null = null;
-      const rtlLine = lineRuns.filter((r) => r.rtl).length > lineRuns.length / 2;
+      const rtlLine = isRtlLine(lineRuns);
 
       for (let k = 0; k < lineRuns.length; k++) {
         const r = lineRuns[k];
@@ -807,7 +857,9 @@ export function buildPageLayout(
             const is270 = Math.round(r.angle / 90) % 4 === 3;
             gap = is270 ? prevRunRect.y - rectBottom(r.rect) : r.rect.y - rectBottom(prevRunRect);
           } else {
-            gap = rtlLine ? prevRunRect.x - rectRight(r.rect) : r.rect.x - rectRight(prevRunRect);
+            // An accent and the letter below it are one letter
+            const x = LONE_ACCENT_RE.test(r.text) ? Math.min(r.rect.x, lineRuns[k + 1]?.rect.x ?? 1) : r.rect.x;
+            gap = rtlLine ? prevRunRect.x - rectRight(r.rect) : x - rectRight(prevRunRect);
           }
         }
 
@@ -830,7 +882,7 @@ export function buildPageLayout(
           !nextStartsWs &&
           (gap > Math.max(medianEm * 0.1, em * 0.11) ||
             rowStarts.has(r) ||
-            (prevEndsBreakPunct && /\p{L}/u.test(firstChar)));
+            (prevEndsBreakPunct && /^\p{L}/u.test(r.text)));
 
         if (spaceBefore) {
           stitchedText += " ";
@@ -863,7 +915,7 @@ export function buildPageLayout(
         if (!itemToRun.has(placed.itemIndex)) itemToRun.set(placed.itemIndex, runIndex);
         runIndices.push(runIndex);
         blockRunIndices.push(runIndex);
-        prevRunRect = r.rect;
+        prevRunRect = !rtlLine && k > 0 && LONE_ACCENT_RE.test(lineRuns[k - 1].text) ? unionRect(lineRuns[k - 1].rect, r.rect) : r.rect;
       }
 
       const lineRect = unionRects(runIndices.map((idx) => finalRuns[idx].rect));
@@ -873,15 +925,17 @@ export function buildPageLayout(
       if (prevLineRect) {
         // A tall bracket stretches its line's box, but not the leading around a display equation.
         const tallLine = prevLineTall || lineTall;
-        const lineHeight = Math.max(medianEm, tallLine ? 0 : prevLineRect.height, tallLine ? 0 : lineRect.height, 0.006);
+        const across = (rect: NormalizedRect) => (tallLine ? 0 : block.vertical ? rect.width : rect.height);
+        const lineHeight = Math.max(medianEm, across(prevLineRect), across(lineRect), 0.006);
         const verticalGap = block.vertical
-          ? lineRect.x - rectRight(prevLineRect)
+          ? Math.max(lineRect.x - rectRight(prevLineRect), prevLineRect.x - rectRight(lineRect))
           : lineRect.y - rectBottom(prevLineRect);
+        const indentOf = (rect: NormalizedRect) => (rtlLine ? rectRight(blockBox) - rectRight(rect) : rect.x - blockLeft);
         const trimmedPrev = prevLineText.trimEnd();
         const indentStart =
           !block.vertical &&
-          lineRect.x - blockLeft >= medianEm * 0.95 &&
-          prevLineRect.x - blockLeft < medianEm * 0.5 &&
+          indentOf(lineRect) >= medianEm * 0.95 &&
+          indentOf(prevLineRect) < medianEm * 0.5 &&
           trimmedPrev.length > 0 &&
           SENTENCE_END_SET.has(trimmedPrev[trimmedPrev.length - 1]);
 
@@ -912,7 +966,7 @@ export function buildPageLayout(
       });
       blockLineIds.push(lineId);
       curParaLineIds.push(lineId);
-      curParaRunIndices.push(...runIndices);
+      for (const idx of runIndices) curParaRunIndices.push(idx);
       prevLineRect = lineRect;
       prevLineText = stitchedText;
       prevLineTall = lineTall;
@@ -997,7 +1051,7 @@ export function buildPageLayoutFromTextContent(
     const vpScaleX = Math.hypot(vt[0], vt[1]) || 1;
     const vpScaleY = Math.hypot(vt[2], vt[3]) || 1;
     const hPx = Math.max(1, (it.height ?? 0) * vpScaleY || basisYLen);
-    const advancePx = (it.width ?? 0) * vpScaleX;
+    const advancePx = Number.isFinite(it.width) ? it.width! * vpScaleX : 0;
     const glyph = hangingGlyph(it.str, advancePx / hPx || undefined, it.fontName ? textContent.styles?.[it.fontName] : undefined);
     const wPx = Math.max(1, advancePx || (glyph ? glyph.sizes[0].width * hPx : basisXLen * it.str.length * 0.5));
 
@@ -1013,7 +1067,7 @@ export function buildPageLayoutFromTextContent(
     const maxX = Math.max(0, Math.min(vpW, Math.max(...xs)));
     const minY = Math.max(0, Math.min(vpH, Math.min(...ys)));
     const maxY = Math.max(0, Math.min(vpH, Math.max(...ys)));
-    if (maxX <= minX || maxY <= minY) continue;
+    if (!(maxX > minX && maxY > minY)) continue;
 
     const screenAngle = (Math.atan2(m1, m0) * 180) / Math.PI;
     const ownAngle = (((screenAngle - mainRotation) % 360) + 360) % 360;
