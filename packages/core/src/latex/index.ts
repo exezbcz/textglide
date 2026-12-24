@@ -58,7 +58,7 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
           warned = true;
           console.warn("textglide/latex: formulas copy as plain text, because the document was opened without fontExtraProperties: true");
         }
-        entry.read = ink?.named ? { ink, tree: (tree ?? null) as StructNode | null } : null;
+        entry.read = ink?.named && ink.readable ? { ink, tree: (tree ?? null) as StructNode | null } : null;
       } catch {
         // The document was closed, or the page is broken
         entry.read = null;

@@ -114,7 +114,7 @@ attachTextglide(viewer, { textWriter: latexCopy({ getPage: (n) => pdf.getPage(n)
 - It uses the MathML in the PDF where there is some, and otherwise works the formula out from where its letters and lines stand. There is no model and nothing to download.
 - A formula it does not fully understand copies as characters, as without this option.
 - A selection of whole symbols copies exactly that part. One that cuts through a fraction, root or matrix copies as characters.
-- It adds 32 KB (gzipped), only for those who import it. [How often it is right](https://github.com/exezbcz/textglide/blob/main/bench/README.md#formulas).
+- It adds 37 KB (gzipped), only for those who import it. [How often it is right](https://github.com/exezbcz/textglide/blob/main/bench/README.md#formulas).
 
 ## Theming
 

@@ -17,6 +17,10 @@ export function readCases(text) {
   return cases;
 }
 
+/** What a setup can print of a formula: mathptmx has a single epsilon and no bold Greek or bold italic letters. */
+export const printed = (tex, setup) =>
+  setup === "mathptmx" ? tex.replace(/\\epsilon(?![a-zA-Z])/gu, "\\varepsilon").replace(/\\boldsymbol(?![a-zA-Z])/gu, "") : tex;
+
 /** Display environments whose numbers and alignment marks don't change what the formula says. */
 const ENVIRONMENTS = "equation|align|gather|multline|eqnarray|displaymath";
 const MATH_RE = new RegExp(

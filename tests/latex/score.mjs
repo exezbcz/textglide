@@ -54,11 +54,23 @@ function parseXml(xml) {
 }
 
 const textOf = (node) => (typeof node === "string" ? node : node.children.map(textOf).join(""));
-const wrap = (tokens) => tokens.join(" ");
+const wrap = (tokens) => square(tokens).join(" ");
+/** \\brack is printed like a matrix of two rows, and three full stops like dots. */
+const square = (list) => {
+  const tokens = [];
+  for (const t of list) {
+    if (t === "." && tokens.at(-1) === "." && tokens.at(-2) === ".") tokens.splice(-2, 2, "…");
+    else tokens.push(t);
+  }
+  return tokens.map((t, i) => {
+    const rows = tokens[i - 1] === "[" && tokens[i + 1] === "]" ? /^table\((.*)\)$/su.exec(t)?.[1].split(" // ") : undefined;
+    return rows?.length === 2 && !rows.some((row) => row.includes(" & ")) ? `atop(${rows.join(", ")})` : t;
+  });
+};
 
 /** Letters of one alphabet, one key each. Digits and signs have no alphabet unless they are bold. */
 function characters(text, variant) {
-  return [...text.normalize("NFC")]
+  return [...text.normalize("NFC").replace(/≔/gu, ":=").replace(/≕/gu, "=:")]
     .filter((ch) => !/[\s\u2061-\u2064\u200b\ufe00-\ufe0f]/u.test(ch))
     .map((ch) => SAME[ch] ?? ch)
     .map((ch) => (/\p{L}/u.test(ch) ? `${variant}:${ch}` : /[bt]/u.test(variant[0]) && /\d/u.test(ch) ? `${variant}:${ch}` : ch));
@@ -66,6 +78,8 @@ function characters(text, variant) {
 
 /** Attach scripts to the last symbol of the base, which is what they print next to. */
 function script(base, sub, sup) {
+  // A^{'} is A' with more braces
+  sup = sup.flatMap((t) => { const inner = scripts.get(t); return inner && !inner.base && !inner.sub.length && inner.sup.every((k) => k === "'") ? inner.sup : [t]; });
   const last = base.pop() ?? "";
   const m = /^script\((.*)\)$/su.exec(last);
   let old = null;
@@ -117,13 +131,18 @@ function keys(node) {
       const base = keys(kids[0]);
       const mark = textOf(kids[1]).trim();
       if (node.tag !== "munderover" && ACCENTS[mark] && (node.attrs.accent || node.attrs.accentunder || "⏞⏟".includes(mark) || (node.tag === "munder" && mark === "‾"))) {
-        return [`${node.tag === "munder" && ACCENTS[mark] === "bar" ? "underline" : ACCENTS[mark]}(${wrap(base)})`];
+        const name = node.tag === "munder" && ACCENTS[mark] === "bar" ? "underline" : ACCENTS[mark];
+        // A line below and an accent above don't touch, so nobody can tell which came first
+        const lined = name !== "underline" && base.length === 1 && /^underline\((.*)\)$/su.exec(base[0]);
+        return [lined ? `underline(${name}(${lined[1]}))` : `${name}(${wrap(base)})`];
       }
       const under = node.tag === "mover" ? [] : keys(kids[1]);
       const over = node.tag === "mover" ? keys(kids[1]) : node.tag === "munderover" ? keys(kids[2]) : [];
       if (isLimitBase(base)) return script(base, under, over);
       const inner = stacks.get(base[0]) ?? { base: ({ "⟶": "→", "⟵": "←" })[base[0]] ?? wrap(base), under: [], over: [] };
       const whole = { base: inner.base, under: [...inner.under, ...under], over: [...inner.over, ...over] };
+      // An arrow with nothing on it
+      if (/^[→←]$/u.test(whole.base) && !whole.under.length && !whole.over.length) return [whole.base === "→" ? "⟶" : "⟵"];
       const key = `stack(${whole.base}, _${wrap(whole.under)}, ^${wrap(whole.over)})`;
       stacks.set(key, whole);
       return [key];
@@ -156,13 +175,13 @@ function keys(node) {
 
 /** The formula as a list of keys, one per symbol or structure of its main line. Throws on invalid LaTeX. */
 export function formulaKey(tex, display = false) {
-  const html = katex.renderToString(tex.replace(/\\(?:label|tag)\*?\{[^}]*\}|\\nonumber|\\notag/gu, ""), {
+  const html = katex.renderToString(tex.replace(/\\\\\s+(?=\[-?[\d.]+\s*(?:ex|em|pt|mm|cm|in|mu)\])/gu, "\\\\").replace(/\\(?:label|tag)\*?\{[^}]*\}|\\nonumber|\\notag/gu, "").replace(/\\operatorname\*?\{(\\math(?:bb|cal|frak)\{[A-Z]\})\}/gu, "$1").replace(/\\left\s*</gu, "\\left\\langle ").replace(/\\right\s*>/gu, "\\right\\rangle "), {
     output: "mathml",
     displayMode: display,
     throwOnError: true,
     strict: false,
   });
-  return keys(parseXml(html));
+  return square(keys(parseXml(html)));
 }
 
 /** Prose as printed: LaTeX's own spellings of dashes, quotes and emphasis are resolved. */
@@ -279,87 +298,140 @@ function sameSpaces(expected, actual) {
 
 /** The lines of a formula of several lines, or the formula itself. */
 function linesOf(tex) {
-  const whole = /^\s*\\begin\{(aligned|gathered|split)\}([\s\S]*)\\end\{\1\}\s*(?:\\tag\{[^}]*\})?\s*$/u.exec(tex);
-  if (!whole) return [tex];
+  const whole = /^\s*\\begin\{(aligned|gathered|split|array)\}(?:\[[a-z]\])?([\s\S]*)\\end\{\1\}\s*([.,;]?)\s*(?:\\tag\{[^}]*\})?\s*$/u.exec(tex);
+  if (!whole || whole[2].includes(`\\end{${whole[1]}}`)) return [tex];
+  // Lines between the cells make a table of it
+  if (whole[1] === "array" && (/\\hline|\\cline/u.test(tex) || /^\s*\{[^}]*\|/u.test(whole[2]))) return [tex];
+  const body = (whole[1] === "array" ? whole[2].replace(/^\s*\{(?:[^{}]|\{[^{}]*\})*\}/u, "") : whole[2]).trimEnd().replace(/\\\\$/u, "") + whole[3];
   // Only a line break outside of every inner environment and group ends a line
   const lines = [""];
   let depth = 0;
-  for (const [token] of whole[2].matchAll(/\\begin\{[^}]*\}|\\end\{[^}]*\}|\\\\(?:\[[^\]]*\])?|\\[\s\S]|[\s\S]/gu)) {
+  for (const [token] of body.matchAll(/\\begin\{[^}]*\}|\\end\{[^}]*\}|\\\\(?:\[[^\]]*\])?|\\[\s\S]|[\s\S]/gu)) {
     if (/^\\begin|^\{$/u.test(token)) depth++;
     if (/^\\end|^\}$/u.test(token)) depth--;
     if (depth === 0 && token.startsWith("\\\\")) lines.push("");
     else if (!(depth === 0 && token === "&")) lines[lines.length - 1] += token;
   }
-  return lines.filter((line) => line.trim());
+  // The lines of an align may be made of lines themselves
+  return lines.filter((line) => line.trim()).flatMap((line) => (whole ? linesOf(line) : line));
 }
 
+/** Headings are bold, and so are their formulas, which the source of the formula doesn't say. */
+const BOLD = /b[if]:/u;
+const unbold = (key) => key.replace(/bi:(?=\p{L})/gu, "it:").replace(/bf:(?=\p{L})/gu, "rm:").replace(/bf:(?=\d)/gu, "");
+
+/** The words of \\text are in the italics of a theorem around them. Two letters or more, so that no variable is taken for a word. */
+const upright = (key) => key.replace(/(?:(?<= |^|\^|_)it:[a-z](?: |$|(?=[,)]))){2,}/gu, (word) => word.replace(/it:/gu, "rm:"));
+
 /**
- * Formula by formula, how a whole document was copied. "correct", "fallback" and "wrong" count its
- * formulas; "extra" counts formulas in the copy that are prose in the document.
+ * Formula by formula, how a whole document was copied. The source is LaTeX, or a list of its formulas.
+ * "correct", "fallback", "wrong" and "style" count its formulas. "style" is the right formula, but in a line
+ * where the source has a display or the other way round, or in the bold type of a heading or the italics of a theorem. "extra" counts formulas in the copy that are
+ * nowhere in the document, "repeated" those that are printed more often than written, as in a list of
+ * contents. "unread" formulas of the source are beyond KaTeX, so they are not judged.
  */
 export function scoreDocument(source, copied) {
-  const read = (text) =>
-    splitMath(text)
-      .filter((part) => part.math)
+  const read = (parts) =>
+    parts
       .map((part) => {
         try {
-          return { ...part, keys: linesOf(part.tex).flatMap((line) => formulaKey(line, part.display)) };
+          const keys = linesOf(part.tex).flatMap((line) => formulaKey(line, part.display));
+          return { ...part, keys, key: keys.join(" ") };
         } catch {
-          return { ...part, keys: ["invalid"] };
+          return { ...part, invalid: true, keys: ["invalid"], key: "invalid" };
         }
       })
       .filter((part) => part.keys.length);
-  const want = read(source.replace(/(?<!\\)%.*$/gmu, ""));
-  const got = read(copied);
+  const maths = (text) => splitMath(text).filter((part) => part.math);
+  const want = read(typeof source === "string" ? maths(source.replace(/(?<!\\)%.*$/gmu, "")) : source);
+  const got = read(maths(copied));
 
-  // The longest common order of formulas. One formula may be copied as several displays in a row.
-  const same = (a, from, to) => {
-    const keys = got.slice(from, to).flatMap((g) => g.keys);
-    return keys.length === a.keys.length && keys.every((k, i) => k === a.keys[i]) && got.slice(from, to).every((g) => g.display === a.display);
+  /** How many formulas of `many`, from `from` on, say the same as `one` together. Only displays are cut or joined. */
+  const joined = (one, many, from) => {
+    if (one.invalid) return 0;
+    let key = "";
+    for (let n = 1; n <= (one.display ? 12 : 1) && from + n <= many.length; n++) {
+      const next = many[from + n - 1];
+      if (next.display !== one.display || next.invalid) return 0;
+      key += (n > 1 ? " " : "") + next.key;
+      if (key === one.key) return n;
+      if (!one.key.startsWith(`${key} `)) return 0;
+    }
+    return 0;
   };
-  const best = Array.from({ length: want.length + 1 }, () => new Array(got.length + 1).fill(0));
-  const step = Array.from({ length: want.length + 1 }, () => new Array(got.length + 1).fill(0));
+  // The longest common order of formulas
+  const width = got.length + 1;
+  const best = new Uint32Array((want.length + 1) * width);
+  const step = new Uint8Array(best.length * 2);
   for (let i = want.length - 1; i >= 0; i--) {
     for (let j = got.length - 1; j >= 0; j--) {
-      best[i][j] = Math.max(best[i + 1][j], best[i][j + 1]);
-      for (let n = 1; n <= (want[i].display ? 12 : 1) && j + n <= got.length; n++) {
-        if (best[i + 1][j + n] + 1 > best[i][j] && same(want[i], j, j + n)) [best[i][j], step[i][j]] = [best[i + 1][j + n] + 1, n];
+      const at = i * width + j;
+      best[at] = Math.max(best[at + width], best[at + 1]);
+      const n = joined(want[i], got, j);
+      const m = n ? 0 : joined(got[j], want, i);
+      const [di, dj] = n ? [1, n] : [m, 1];
+      if ((n || m) && best[at + di * width + dj] + di > best[at]) {
+        best[at] = best[at + di * width + dj] + di;
+        step[2 * at] = di;
+        step[2 * at + 1] = dj;
       }
     }
   }
   const gaps = [{ want: [], got: [] }];
   let correct = 0;
   for (let i = 0, j = 0; i < want.length || j < got.length; ) {
-    if (i < want.length && j < got.length && step[i][j]) {
-      correct++;
-      j += step[i++][j];
+    const at = i * width + j;
+    if (i < want.length && j < got.length && step[2 * at]) {
+      correct += step[2 * at];
+      i += step[2 * at];
+      j += step[2 * at + 1];
       gaps.push({ want: [], got: [] });
-    } else if (j >= got.length || (i < want.length && best[i + 1][j] >= best[i][j + 1])) gaps.at(-1).want.push(want[i++]);
+    } else if (j >= got.length || (i < want.length && best[at + width] >= best[at + 1])) gaps.at(-1).want.push(want[i++]);
     else gaps.at(-1).got.push(got[j++]);
   }
+
+  // A true part of a formula, with the rest as characters, says nothing wrong
+  const partOf = (g, wants) => wants.some((a) => g.display === a.display && indexOfRun(a.keys, g.keys, 0) >= 0);
+  let [fallback, wrong, extra, style, repeated, unread] = [0, 0, 0, 0, 0, 0];
+  for (const gap of gaps) {
+    unread += gap.want.filter((a) => a.invalid).length;
+    gap.unread = gap.want.filter((a) => a.invalid);
+    gap.want = gap.want.filter((a) => !a.invalid);
+    gap.parts = gap.got.filter((g) => partOf(g, gap.want));
+    gap.got = gap.got.filter((g) => !gap.parts.includes(g));
+  }
   // What stands elsewhere, such as in a footnote
+  const loose = new Map();
+  for (const gap of gaps) for (const g of gap.got) loose.set(g.key + g.display, [...(loose.get(g.key + g.display) ?? []), { gap, g }]);
   for (const gap of gaps) {
     gap.want = gap.want.filter((a) => {
-      for (const other of gaps) {
-        const at = other.got.findIndex((g) => g.display === a.display && g.keys.join(" ") === a.keys.join(" "));
-        if (at < 0) continue;
-        other.got.splice(at, 1);
-        correct++;
-        return false;
-      }
-      return true;
+      const other = loose.get(a.key + a.display)?.shift();
+      if (!other) return true;
+      other.gap.got.splice(other.gap.got.indexOf(other.g), 1);
+      correct++;
+      return false;
+    });
+    gap.want = gap.want.filter((a) => {
+      const at = gap.got.findIndex((g) => g.key === a.key || (!BOLD.test(a.key) && !/(?:it|rm):/u.test(g.key) && unbold(g.key) === unbold(a.key)) || (/\\(?:text|hbox|mbox|textrm)\b/u.test(a.tex) && upright(g.key) === upright(a.key)));
+      if (at < 0) return true;
+      gap.got.splice(at, 1);
+      style++;
+      return false;
     });
   }
+  const known = new Set(want.map((a) => a.key));
   const problems = [];
-  let [fallback, wrong, extra] = [0, 0, 0];
   for (const gap of gaps) {
-    // A true part of a formula, with the rest as characters, says nothing wrong
-    const bad = gap.got.filter((g) => !gap.want.some((a) => g.display === a.display && indexOfRun(a.keys, g.keys, 0) >= 0));
+    const bad = gap.got.filter((g) => !known.has(g.key));
+    // Nothing tells what the copy of a formula that can't be read should be
     const n = Math.min(bad.length, gap.want.length);
+    const unjudged = Math.min(bad.length - n, gap.unread.length);
     wrong += n;
     fallback += gap.want.length - n;
-    extra += bad.length - n;
-    if (gap.want.length || bad.length) problems.push({ kind: bad.length ? (gap.want.length ? "wrong" : "extra") : "fallback", source: gap.want.map((a) => a.tex.trim()), copied: gap.got.map((g) => g.tex) });
+    extra += bad.length - n - unjudged;
+    repeated += gap.got.length - bad.length;
+    const kind = n ? "wrong" : gap.want.length ? "fallback" : bad.length > unjudged ? "extra" : "";
+    if (kind) problems.push({ kind, source: gap.want.map((a) => a.tex.trim()), copied: (kind === "fallback" ? gap.parts : [...gap.parts, ...bad]).map((g) => g.tex), bad: bad.map((g) => g.tex) });
   }
-  return { formulas: want.length, correct, fallback, wrong, extra, problems };
+  return { formulas: want.length - unread, correct, fallback, wrong, extra, style, repeated, unread, problems };
 }

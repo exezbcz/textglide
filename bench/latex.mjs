@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { readCases } from "../tests/latex/cases.mjs";
+import { printed, readCases } from "../tests/latex/cases.mjs";
 import { copyPage, openPdf } from "../tests/latex/copy.mjs";
 import { verdict } from "../tests/latex/score.mjs";
 
@@ -37,7 +37,7 @@ for (const file of files) {
     if (args.group && c.group !== args.group) continue;
     let unsure = [];
     const copied = await copyPage(pdf, c.page, { latex: !args.plain, report: (found) => (unsure = found.unsure.map((u) => u.reason)) });
-    const result = verdict(c.tex, copied);
+    const result = verdict(printed(c.tex, file.slice(0, -4)), copied);
     count[result]++;
     for (const reason of new Set(unsure)) reasons[reason] = (reasons[reason] ?? 0) + 1;
     if (args.show === "all" || args.show === result) console.log(`${file} p${c.page} ${result}\n   source ${JSON.stringify(c.tex)}\n   copied ${JSON.stringify(copied)}${unsure.length ? `\n   unsure ${unsure.join(", ")}` : ""}`);

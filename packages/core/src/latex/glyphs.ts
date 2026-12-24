@@ -1,6 +1,7 @@
 /** Reads what a PDF page draws: every glyph with its font and exact place, and every rule. */
 import { MSAM, MSBM, OML, OMS } from "./symbols.ts";
 import type { PdfTextItemLike } from "../types.ts";
+import { FUNCTIONS } from "./write.ts";
 
 /** The part of a PDF.js page that is read here. */
 export type PdfPageLike = {
@@ -18,7 +19,9 @@ export type Font = {
   /** Set only in formulas, never in prose. */
   math: boolean;
   /** TeX's own code table, when the codes in the PDF are TeX's. */
-  codes?: "OML" | "OMS" | "OMX" | "MSAM" | "MSBM";
+  codes?: "OML" | "OMS" | "OMX" | "MSAM" | "MSBM" | "ESINT" | "MATHA" | "MATHB" | "MATHX";
+  /** A symbol font with codes of its own that are not known here, so letters and digits in it are something else. */
+  foreign?: boolean;
   /** Chrome moves every letter onto whole pixels. */
   snapped: boolean;
 };
@@ -45,6 +48,8 @@ export type Glyph = {
   spaced: boolean;
   /** Marked content it belongs to, -1 for none. */
   mcid: number;
+  /** Its font has no name, so the character is only what the PDF says about it. */
+  unknown?: boolean;
 };
 
 export type Shape = {
@@ -67,6 +72,8 @@ export type PageInk = {
   bottom: number;
   /** False when PDF.js kept the names of the fonts to itself. */
   named: boolean;
+  /** False when the PDF has only pictures of its letters, as old TeX files do. */
+  readable: boolean;
 };
 
 /** Numbers of the drawing commands, which PDF.js has never changed. */
@@ -74,7 +81,7 @@ const OP = {
   setGState: 9, save: 10, restore: 11, transform: 12, stroke: 20, endPath: 28, clip: 29, eoClip: 30, beginText: 31,
   setCharSpacing: 33, setWordSpacing: 34, setHScale: 35, setLeading: 36, setFont: 37, setTextRise: 39, moveText: 40,
   setLeadingMoveText: 41, setTextMatrix: 42, nextLine: 43, showText: 44, beginMarkedContent: 69, beginMarkedContentProps: 70,
-  endMarkedContent: 71, formBegin: 74, formEnd: 75, groupBegin: 76, groupEnd: 77, annotationBegin: 80, annotationEnd: 81, constructPath: 91,
+  endMarkedContent: 71, formBegin: 74, formEnd: 75, groupBegin: 76, groupEnd: 77, annotationBegin: 80, annotationEnd: 81, imageMask: 90, constructPath: 91,
 };
 
 type Matrix = [number, number, number, number, number, number];
@@ -89,11 +96,24 @@ const times = (m: Matrix, n: ArrayLike<number>): Matrix => [
 
 const FONTS: Array<[RegExp, Partial<Font>]> = [
   [/^(CMMIB|LMMathItalic\d+-Bold|KaTeX_Math-BoldItalic|MathJax_Math-BoldItalic|TXMI.*Bold|PXBMI|TXBMI)/iu, { alphabet: "bi", math: true, codes: "OML" }],
-  [/^(CMMI|LMMathItalic|KaTeX_Math|MathJax_Math|r?txmi|r?pxmi|NewTXMI|NewPXMI)/iu, { alphabet: "it", math: true, codes: "OML" }],
-  [/^(CMSY|CMBSY|LMMathSymbols|txsys|pxsys|MdSymbol)/iu, { alphabet: "cal", math: true, codes: "OMS" }],
-  [/^(CMEX|LMMathExtension|txex|pxex)/iu, { alphabet: "rm", math: true, codes: "OMX" }],
-  [/^MSAM/iu, { alphabet: "rm", math: true, codes: "MSAM" }],
-  [/^MSBM/iu, { alphabet: "bb", math: true, codes: "MSBM" }],
+  [/^(txmia|pxmia|LibertineMathMI)/iu, { alphabet: "it", math: true }],
+  [/^LibertineMathBMI/iu, { alphabet: "bi", math: true }],
+  [/^LibertineMathRM/iu, { alphabet: "rm", math: true }],
+  [/^(CMMI|LMMathItalic|KaTeX_Math|MathJax_Math|r?txmi|r?pxmi|NewTXMI|NewPXMI|Fourier-Math-Letters-Italic)/iu, { alphabet: "it", math: true, codes: "OML" }],
+  [/^Fourier-Math-Letters/iu, { alphabet: "rm", math: true, codes: "OML" }],
+  [/^(CMSY|CMBSY|LMMathSymbols|txsys|pxsys|Fourier-Math-Symbols)/iu, { alphabet: "cal", math: true, codes: "OMS" }],
+  [/^(CMEX|LMMathExtension|txex|pxex|Fourier-Math-Extension)/iu, { alphabet: "rm", math: true, codes: "OMX" }],
+  [/^(MSAM|txsya)/iu, { alphabet: "rm", math: true, codes: "MSAM" }],
+  [/^(MSBM|txsyb)/iu, { alphabet: "bb", math: true, codes: "MSBM" }],
+  [/^esint/iu, { alphabet: "rm", math: true, codes: "ESINT" }],
+  [/^(txsym|Fourier-Math-BlackBoard|bbm|dsrom|dsfont|bbold)/iu, { alphabet: "bb", math: true }],
+  [/^Fourier-Math-Cal/iu, { alphabet: "cal", math: true }],
+  [/^(StandardSym|Symbol).*(Slant|Obli|Ital)/iu, { alphabet: "it", math: true }],
+  [/^(StandardSym|Symbol(MT|PS|Std|-|$))/iu, { alphabet: "rm", math: true }],
+  [/^TeX-matha/iu, { alphabet: "rm", math: true, codes: "MATHA" }],
+  [/^TeX-mathb/iu, { alphabet: "rm", math: true, codes: "MATHB" }],
+  [/^TeX-mathx/iu, { alphabet: "rm", math: true, codes: "MATHX" }],
+  [/^(TeX-math|mathabx|stmary|wasy|MnSymbol|MdSymbol|fdsymbol|Fourier-)/iu, { alphabet: "rm", math: true, foreign: true }],
   [/^(EUFM|EUFB|KaTeX_Fraktur|MathJax_Fraktur)/iu, { alphabet: "frak", math: true }],
   [/^(rsfs|KaTeX_Script|MathJax_Script)/iu, { alphabet: "scr", math: true }],
   [/^(KaTeX|MathJax)_Caligraphic/iu, { alphabet: "cal", math: true }],
@@ -105,11 +125,11 @@ const FONTS: Array<[RegExp, Partial<Font>]> = [
   [/^(KaTeX|MathJax)_Main-Italic/iu, { alphabet: "it", math: true }],
   [/^(KaTeX|MathJax)_/iu, { alphabet: "rm", math: true }],
   [/Math(-|$|Regular)/iu, { alphabet: "rm", math: true }],
-  [/(CMSS|Sans|Helvetica|Arial)/iu, { alphabet: "sf" }],
-  [/(CMTT|Mono|Courier|Typewriter)/iu, { alphabet: "tt" }],
-  [/(CMBXTI|Bold(Italic|Oblique)|-BoldIt)/iu, { alphabet: "bi" }],
+  [/(CMSS|Sans|NimbusSan|Helvetica|Arial)/iu, { alphabet: "sf" }],
+  [/(CMTT|Mono|NimbusMon|Courier|Typewriter)/iu, { alphabet: "tt" }],
+  [/(CMBXTI|Bold(Italic|Oblique)|-BoldIt|-MediItal)/iu, { alphabet: "bi" }],
   [/(CMBX|CMB\d|Bold|-Medi$)/iu, { alphabet: "bf" }],
-  [/(CMTI|CMSL|Italic|Oblique|-It$|-Ital$|Slanted)/iu, { alphabet: "it" }],
+  [/(CMTI|CMSL|Italic|Oblique|-It$|Ital$|Slanted)/iu, { alphabet: "it" }],
 ];
 
 export function readFont(name: string): Font {
@@ -182,6 +202,42 @@ const OMX: Array<[string, number]> = [];
   put(0x7a, "⏞⏞⏟⏟", 0.1);
 }
 
+/** The fonts of mathabx, from its mathabx.dcl. A space is a sign that Unicode or LaTeX has no name for. */
+const MATHA = "+−×÷⋅∘* ±∓⋉⋊⋄∙⋆ =≡∼≈≃≅≍∣≠≢≁≉≄≇ ∤¬≪≫ ⊢⊣⊬ ⊨ ⊭ ⊩ ⊮  ′″‴ ♭♮♯∞∝†‡  ⨿√∀∁∂ ∃∄Ⅎ⅁∅ ⊤⊥  ⋏⋎∈∋∉∌    ∩∪⊎⊓⊔ ∧∨⊕⊖⊗ ⊙⊚⊛      ⊘  ()[]{}  ⟨⟩∖/|‖ \u0338⊂⊃⊄⊅⊆⊇⊈⊉⊊⊋  ⫅⫆  ⫋⫌  ⋐⋑  ⊲⊳⋪⋫⊴⊵⋬⋭<>≮≯≤≥≰≱    ⪇⪈≦≧  ≨≩  ⪕⪖  ≶≷⋚⋛⪋⪌≲≳  ⋦⋧⪅⪆  ⪉⪊⋖⋗⋘⋙←→↑↓↖↗↙↘↔↕↚↛↮−↦ ↼⇀↽⇁↿⇃↾⇂⇋⇌      ⇐⇒⇑⇓⇔⇕⇍⇏⇎=";
+const MATHB = "∔    □     ⋇   ★  ≑≓≒≔≕≏ ≎≗≖≜   ≬⌣⌢ ⋋⋌⋔⋈    ⊪         ∴∵˚˙¨  ∠∡∢                            ⋒⋓  ⊞⊟⊠ ⊡             ⌈⌉⌊⌋          ⊏⊐  ⊑⊒                          ≺≻⊀⊁≼≽    ⪯⪰                    ≾≿  ⋨⋩          ⇇⇉⇈⇊⇆⇄             ↪    ↰↱  ↫↬  ↶↷       ⇝↭";
+const MATHX: Array<[string, number]> = [];
+{
+  const put = (from: number, chars: string, depth: number) => [...chars].forEach((ch, i) => (MATHX[from + i] = [ch, depth]));
+  // Each bracket comes in four sizes. The larger ones are stacked from the pieces after them
+  for (const [from, ch] of [[0x00, "("], [0x08, ")"], [0x10, "["], [0x18, "]"], [0x20, "{"], [0x28, "}"], [0x40, "⟨"], [0x44, "⟩"], [0x48, "\\"], [0x4c, "/"], [0x50, "⌈"], [0x54, "⌉"], [0x58, "⌊"], [0x5c, "⌋"], [0x61, "√"]] as const) {
+    [1.2, 1.8, 2.4, 3].forEach((depth, i) => (MATHX[from + i] = [ch, depth]));
+  }
+  put(0x04, "⎛⎝", 1.8);
+  put(0x06, "⎜|", 0.6);
+  put(0x0c, "⎞⎠", 1.8);
+  put(0x0e, "⎟‖", 0.6);
+  put(0x14, "⎡⎣", 1.8);
+  put(0x16, "⎢", 0.6);
+  put(0x1c, "⎤⎦", 1.8);
+  put(0x1e, "⎥", 0.6);
+  put(0x24, "⎧⎩", 0.9);
+  put(0x26, "⎨", 1.8);
+  put(0x27, "⎪", 0.3);
+  put(0x2c, "⎫⎭", 0.9);
+  put(0x2e, "⎬", 1.8);
+  put(0x2f, "⎪", 0.3);
+  put(0x70, "\u0302\u030c\u0303\u0304", -0.55);
+  put(0xb0, "∑∏∐", 1);
+  put(0xb3, "∫∬∭∮∯", 1.11);
+  put(0xb8, "∑∏∐", 1.4);
+  put(0xbb, "∫∬∭∮∯", 2.22);
+  for (const [code, ch] of [[0x93, "⋂"], [0x94, "⋃"], [0x95, "⨄"], [0x97, "⨆"], [0x99, "⋀"], [0x9a, "⋁"]] as const) {
+    MATHX[code] = [ch, 1];
+    MATHX[code + 0x10] = [ch, 1.4];
+  }
+  for (const [code, ch] of [[0xc0, "⨁"], [0xc2, "⨂"], [0xc4, "⨀"]] as const) MATHX[code] = [ch, 1];
+}
+
 const TALL = /[A-Zbdfhklt0-9ijβδζθλξϕψϑΓ-Ω∂ℓ∇∀∃ℏ!?/]/u;
 const DEEP = /[gjpqyβγηζμξρςφϕχψϱQ,;]/u;
 /** Roughly how high and how deep a character's ink goes, in em. */
@@ -222,22 +278,54 @@ const FENCE = /[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥/\\]/u;
 type FontObject = { name?: string; vertical?: boolean; isType3Font?: boolean; fontMatrix?: number[] };
 type PdfGlyph = { unicode: string; width: number; originalCharCode?: number; isSpace?: boolean };
 
+/** The letters that TeX's fonts really have. At the code of any other letter stands a symbol. */
+const LETTERS = { OML: /^[A-Za-z0-9]$/u, OMS: /^[A-Z]$/u, MSAM: /^$/u, MSBM: /^[A-Zk]$/u };
+/** The integrals of the esint package, each in the size for a line and for a display. */
+const ESINT = " ∫∫∬∬∭∭    ∮∮∯∯";
+
+/** Most TeX fonts repeat their first 32 symbols further up, since some programs can't print the low codes. */
+const lowCode = (code: number) => (code >= 0xa1 && code <= 0xaa ? code - 0xa1 : code >= 0xad && code <= 0xc3 ? code - 0xa3 : code === 0xc4 ? 0x7f : code);
+
+const SYMBOL_FONT = /^(StandardSym|Symbol)/u;
+
 /** Which character a glyph prints. The PDF's own mapping is a poor guide for TeX's symbol fonts. */
-function decode(g: PdfGlyph, font: Font): { char: string; alphabet: Alphabet; reach?: number } {
-  const code = g.originalCharCode ?? -1;
+export function decode(g: PdfGlyph, font: Font): { char: string; alphabet: Alphabet; reach?: number } {
+  let code = g.originalCharCode ?? -1;
   let char = g.unicode.replace(/[\ufe00-\ufe0f]/gu, "");
+  // Without a name for the glyph, PDF.js takes the code itself for the character
+  const unnamed = char === String.fromCharCode(code);
   char = { "∶": ":", "⟂": "⊥", "\u0088": "•", "∆": "Δ", "µ": "μ" }[char] ?? char.normalize("NFC");
+  if (font.codes === "MATHA" || font.codes === "MATHB") return { char: { MATHA, MATHB }[font.codes][code]?.trim() ?? "", alphabet: "rm" };
+  if (font.codes === "MATHX") return { char: MATHX[code]?.[0] ?? "", alphabet: "rm", reach: MATHX[code]?.[1] };
+  if (font.codes && !font.snapped) {
+    const { codes } = font;
+    const at = (c: number) => (codes === "OMX" ? OMX[c]?.[0] : codes === "ESINT" ? ESINT[c] : { OML, OMS, MSAM, MSBM }[codes][c]);
+    if (code > 0x7f && (unnamed || at(lowCode(code)) === char || char === "ǫ")) code = lowCode(code);
+  }
   if (font.codes === "OMX") {
     const entry = OMX[code];
-    return entry ? { char: entry[0], alphabet: "rm", reach: entry[1] } : { char: "", alphabet: "rm" };
+    if (entry) return { char: entry[0], alphabet: "rm", reach: entry[1] };
+    const wide = g.width > 1100;
+    return BIG.test(char) ? { char, alphabet: "rm", reach: /[∫∬∭∮]/u.test(char) ? (wide ? 2.22 : 1.11) : wide ? 1.4 : 1 } : { char: "", alphabet: "rm", reach: 1 };
   }
-  if (font.codes && !font.snapped && code >= 0 && code < 128 && !/^[A-Za-z0-9]$/u.test(char)) {
-    const table = { OML, OMS, MSAM, MSBM }[font.codes];
-    const known = table[code];
-    // A letter means its own code in every one of these fonts, so a mismatch shows foreign codes
-    if (known && known !== " ") char = known;
-    else if (!/^\p{L}$/u.test(char)) char = "";
+  if (font.codes === "ESINT") {
+    char = ESINT[code]?.trim() ?? "";
+    return { char, alphabet: "rm", reach: code % 2 ? 1.11 : 2.22 };
   }
+  if (font.foreign && /^[\u0000-\u036f]*$/u.test(char)) char = "";
+  if (font.codes && !font.snapped && code >= 0) {
+    const letter = /^[A-Za-z0-9]$/u.test(char);
+    if (code > 0x7f) char = unnamed ? "" : char;
+    else if (!letter || (unnamed && !LETTERS[font.codes].test(char))) {
+      const table = { OML, OMS, MSAM, MSBM }[font.codes];
+      const known = table[code];
+      // A letter means its own code in every one of these fonts, so a mismatch shows foreign codes
+      if (known && known !== " ") char = known;
+      else if (unnamed || !/^\p{L}$/u.test(char)) char = "";
+    }
+  }
+  // Adobe's Symbol font calls TeX's \phi and \varphi the other way round
+  if (SYMBOL_FONT.test(font.name)) char = { "φ": "ϕ", "ϕ": "φ", "ϒ": "Υ" }[char] ?? char;
   const plain = [...char].length === 1 ? unstyle(char) : null;
   if (plain) return { char: plain[0], alphabet: plain[1] };
   char = char.replace(/[\ufb00-\ufb06]/gu, (c) => c.normalize("NFKC"));
@@ -274,6 +362,19 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
   const marks: number[] = [];
   const glyphs: Glyph[] = [];
   const shapes: Shape[] = [];
+
+  /** Where a box of the current coordinates lies on the page, as far as it isn't clipped. */
+  const seen = (box: ArrayLike<number>) => {
+    const { ctm: m, clip: c } = state;
+    const xs = [m[0] * box[0] + m[2] * box[1] + m[4], m[0] * box[2] + m[2] * box[3] + m[4]].sort((p, q) => p - q);
+    const ys = [m[1] * box[0] + m[3] * box[1] + m[5], m[1] * box[2] + m[3] * box[3] + m[5]].sort((p, q) => p - q);
+    return [Math.max(xs[0], c[0]), Math.max(ys[0], c[1]), Math.min(xs[1], c[2]), Math.min(ys[1], c[3])];
+  };
+  const draw = ([x0, y0, x1, y1]: number[], path?: ArrayLike<number>) => {
+    if (hidden || x1 < x0 || y1 < y0) return;
+    const flat = y1 - y0 < 2.5 && x1 - x0 > 2 * (y1 - y0);
+    shapes.push({ x0, y0, x1, y1, rule: (path?.length ?? 0) <= 16 && flat, start: path ? `${Math.round(path[1])},${Math.round(path[2])}` : "" });
+  };
 
   for (let i = 0; i < fnArray.length; i++) {
     const a = args[i];
@@ -355,27 +456,16 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
       case OP.eoClip:
         clipping = true;
         break;
+      case OP.imageMask:
+        // dvips draws a line as one black pixel, stretched
+        draw(seen([0, 0, 1, 1]));
+        break;
       case OP.constructPath: {
         const [paint, data, box] = a as unknown as [number, ArrayLike<number>[] | null, ArrayLike<number> | null];
         if (box && Number.isFinite(box[0])) {
-          const m = state.ctm;
-          const xs = [m[0] * box[0] + m[2] * box[1] + m[4], m[0] * box[2] + m[2] * box[3] + m[4]].sort((p, q) => p - q);
-          const ys = [m[1] * box[0] + m[3] * box[1] + m[5], m[1] * box[2] + m[3] * box[3] + m[5]].sort((p, q) => p - q);
-          const c = state.clip;
-          const seen = [Math.max(xs[0], c[0]), Math.max(ys[0], c[1]), Math.min(xs[1], c[2]), Math.min(ys[1], c[3])];
-          if (clipping) state.clip = seen;
-          else if (paint !== OP.endPath && !hidden && seen[2] >= seen[0] && seen[3] >= seen[1]) {
-            const path = data?.[0];
-            const points = path?.length ?? 0;
-            shapes.push({
-              x0: seen[0],
-              y0: seen[1],
-              x1: seen[2],
-              y1: seen[3],
-              rule: points <= 16 && seen[3] - seen[1] < 2.5 && seen[2] - seen[0] > 2 * (seen[3] - seen[1]),
-              start: path ? `${Math.round(path[1])},${Math.round(path[2])}` : "",
-            });
-          }
+          const area = seen(box);
+          if (clipping) state.clip = area;
+          else if (paint !== OP.endPath) draw(area, data?.[0]);
         }
         clipping = false;
         break;
@@ -398,7 +488,8 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
           const from = x;
           x += advance;
           if (hidden) continue;
-          if (g.isSpace || /^\s*$/u.test(g.unicode)) {
+          // A font can keep a letter at the code of the space, and PDF.js calls it one
+          if (/^\s*$/u.test(g.unicode)) {
             spaced = true;
             if (!g.originalCharCode || !font.codes) continue;
           }
@@ -408,10 +499,13 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
           let width = m[0] * g.width * em * state.size * state.scale;
           let [up, down] = ink(char);
           let centred = false;
-          if (reach !== undefined) {
+          if (SYMBOL_FONT.test(font.name) && BIG.test(char)) {
+            [up, down] = /[∫∮]/u.test(char) ? [0.92, -0.11] : [0.82, -0.18];
+            centred = true;
+          } else if (reach !== undefined) {
             [up, down] = reach < 0 ? [0.75, -reach] : [0.04, -reach];
             centred = !/[\u0300-\u036f]/u.test(char);
-          } else if (char === "√" && font.codes === "OMS") {
+          } else if (char === "√" && (font.codes === "OMS" || font.codes === "MATHA")) {
             [up, down] = [0.04, -0.96];
           } else if (char === "√" && !font.snapped) {
             // The smallest one hangs from its line, the taller ones are centred on the axis
@@ -454,9 +548,89 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
       }
     }
   }
+  nameless(glyphs);
+  rowSizes(glyphs);
+  mathItalics(glyphs, shapes);
   const [left, bottom, right, top] = page.view;
   const named = !fonts.size || [...fonts.values()].some((font) => font.name);
-  return { glyphs, shapes, width: right - left, height: top - bottom, left, bottom, named };
+  const readable = !fonts.size || [...fonts.values()].some((font) => font.name !== NAMELESS);
+  return { glyphs, shapes, width: right - left, height: top - bottom, left, bottom, named, readable };
+}
+
+/** What PDF.js calls a font that is only a set of pictures. */
+const NAMELESS = "Type3";
+
+/** Nothing is known about a font without a name. But one with nothing in it but a 1 is made for \\mathbb{1}. */
+function nameless(glyphs: readonly Glyph[]) {
+  for (const font of new Set(glyphs.flatMap((g) => (g.font.name === NAMELESS ? [g.font] : [])))) {
+    const own = glyphs.filter((g) => g.font === font);
+    const one = own.every((g) => g.char === "1");
+    if (one) Object.assign(font, { alphabet: "bb", math: true });
+    for (const g of own) Object.assign(g, one ? { alphabet: "bb" } : { unknown: true });
+  }
+}
+
+/** mathptmx takes the sum of a display from a larger font. It still belongs to a row of the usual size. */
+function rowSizes(glyphs: readonly Glyph[]) {
+  for (const g of glyphs) {
+    if (!g.centred || !SYMBOL_FONT.test(g.font.name)) continue;
+    const usual = glyphs.find((o) => !o.centred && Math.abs(o.size * 1.44 - g.size) < 0.02 * g.size && Math.abs(o.y - g.y) < g.size && o.x1 > g.x0 - 3 * g.size && o.x0 < g.x1 + 3 * g.size);
+    if (usual) g.size = usual.size;
+  }
+}
+
+/**
+ * With mathptmx, the letters of formulas come from the italics of the text. On a page that has the signs of
+ * formulas but no letters made for them, a letter on its own is a symbol, and so are a few beside a sign.
+ */
+export const SHORT_WORDS = new Set("all an and any are as at be but by can for has if in is it its let no not of on one or set so the to two via was we".split(" "));
+function mathItalics(glyphs: readonly Glyph[], shapes: readonly Shape[]) {
+  const letter = /^[A-Za-z]$/u;
+  if (glyphs.some((g) => g.font.math && /^(it|bi)$/u.test(g.alphabet) && letter.test(g.char))) return;
+  if (!glyphs.some((g) => (g.font.math ? g.char && !/^[•∙∗*†‡§¶]$/u.test(g.char) : /^(CMR|LMRoman)/iu.test(g.font.name) && /^[=+]$/u.test(g.char)))) return;
+  const words: Array<{ from: number; to: number }> = [];
+  const next = (i: number) => {
+    const [a, b] = [glyphs[i], glyphs[i + 1]];
+    return b && Math.abs(a.y - b.y) < 0.02 * a.size + 0.02 && Math.abs(a.size - b.size) < 0.02 * a.size ? (b.x0 - a.x1) / a.size : Infinity;
+  };
+  glyphs.forEach((g, i) => {
+    // Computer Modern has other letters for formulas, so its italics are always words
+    if (g.font.math || !/^(it|bi)$/u.test(g.alphabet) || !letter.test(g.char) || /^(CM|LM|SF)/iu.test(g.font.name)) return;
+    const last = words.at(-1);
+    if (last?.to === i - 1 && !g.spaced && glyphs[i - 1].font === g.font && Math.abs(next(i - 1)) < 0.13) last.to = i;
+    else words.push({ from: i, to: i });
+  });
+  const italics = new Map<Font, Font>();
+  words.forEach(({ from, to }, k) => {
+    const [first, last] = [glyphs[from], glyphs[to]];
+    const [before, after] = [glyphs[from - 1], glyphs[to + 1]];
+    // Signs of a formula never come from the italics, so (a) or i.e. are words
+    const touches = (o: Glyph | undefined, gap: number) => o && Math.abs(gap) < 0.13 && o.font === first.font && !letter.test(o.char);
+    if (touches(before, next(from - 1)) || touches(after, next(to))) return;
+    const prose = (o: { from: number; to: number } | undefined, gap: number) => o && o.to > o.from && glyphs[o.from].font === first.font && gap > 0.13 && gap < 0.7;
+    const among = (words[k - 1]?.to === from - 1 && prose(words[k - 1], next(from - 1))) || (words[k + 1]?.from === to + 1 && prose(words[k + 1], next(to)));
+    const sided = (o: Glyph | undefined, gap: number) => !o || gap > 0.2 && (o.font === first.font || !/^[=<>≤≥+−×⊂∈→,(]$/u.test(o.char));
+    const apart = sided(before, next(from - 1)) && sided(after, next(to));
+    if (from === to ? /^[aAI]$/u.test(first.char) && (among || apart) : among || to - from > 2) return;
+    if (from < to && SHORT_WORDS.has(glyphs.slice(from, to + 1).map((g) => g.char).join("").toLowerCase())) return;
+    if (from < to) {
+      const sign = (o: Glyph | undefined) =>
+        o && (o.font.math || /^(CMR|LMRoman)/iu.test(o.font.name) || Math.abs(o.size - first.size) > 0.1 * first.size) &&
+        Math.max(first.x0 - o.x1, o.x0 - last.x1) < 0.35 * Math.max(o.size, first.size) &&
+        (o.centred ? o.top > first.y && o.bottom < first.y : Math.abs(o.y - first.y) < Math.max(o.size, first.size));
+      // The line of a fraction is not much wider than the letters over or under it
+      const barred = shapes.some((s) => s.rule && s.x0 < first.x0 + 1 && s.x1 > last.x1 - 1 && s.x1 - s.x0 < last.x1 - first.x0 + 2 * first.size && s.y0 < first.y + 1.2 * first.size && s.y1 > first.y - 0.8 * first.size);
+      // So does cos x dx, where the letters of the name stand in the font of the text
+      let name = "";
+      for (let i = from - 1; i >= 0 && /^[a-z]$/u.test(glyphs[i].char) && glyphs[i].alphabet === "rm" && (i === from - 1 ? next(i) < 0.35 : !glyphs[i + 1].spaced && Math.abs(next(i)) < 0.13); i--) name = glyphs[i].char + name;
+      if (!sign(before) && !sign(after) && !barred && !FUNCTIONS.includes(name)) return;
+    }
+    for (let i = from; i <= to; i++) {
+      const { font } = glyphs[i];
+      if (!italics.has(font)) italics.set(font, { ...font, math: true });
+      glyphs[i].font = italics.get(font)!;
+    }
+  });
 }
 
 /** What PDF.js reads a glyph as, which is what its text items are made of. */

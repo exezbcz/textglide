@@ -95,7 +95,7 @@ test("scores a document formula by formula", () => {
   assert.deepEqual(score("Let $x$ be real and y = ab. $$z^2$$ Then $x$ and $w_1$ hold."), [4, 1, 0, 0], "plain characters");
   assert.deepEqual(score("Let $x$ be real and $y =$ ab. $$z^2$$ Then $x$ and $w_1$ hold."), [4, 1, 0, 0], "a true part of the formula");
   assert.deepEqual(score("Let $x$ be real and $y = \\frac ba$. $$z^2$$ Then $x$ and $w_1$ hold."), [4, 0, 1, 0]);
-  assert.deepEqual(score("Let $x$ be real and $y = \\frac ab$. $z^2$ Then $x$ and $w_1$ hold."), [4, 0, 1, 0], "in a line instead of on its own");
+  assert.deepEqual(score("Let $x$ be real and $y = \\frac ab$. $z^2$ Then $x$ and $w_1$ hold."), [4, 0, 0, 0], "in a line instead of on its own, which is counted as style");
   assert.deepEqual(score("Let $x$ be $real$ and $y = \\frac ab$. $$z^2$$ Then $x$ and $w_1$ hold."), [5, 0, 0, 1], "prose taken for a formula");
 });
 
@@ -130,4 +130,59 @@ test("lines of one formula may be copied as formulas of their own", () => {
 
 test("a line break with extra space is no formula", () => {
   assert.equal(scoreDocument("Title \\\\[4pt] more $x$ and \\[ y \\]", "Title more $x$ and $$y$$").formulas, 2);
+});
+
+test("counts apart what it can't judge in a published paper", () => {
+  const score = (source: string, copied: string) => {
+    const { formulas, correct, fallback, wrong, extra, style, repeated, unread } = scoreDocument(source, copied);
+    return { formulas, correct, fallback, wrong, extra, style, repeated, unread };
+  };
+  const none = { fallback: 0, wrong: 0, extra: 0, style: 0, repeated: 0, unread: 0 };
+  assert.deepEqual(score("a $x$ b $\\nosuchcommand$ c $y$", "a $x$ b $z$ c $y$"), { ...none, formulas: 2, correct: 2, unread: 1 }, "a formula the scorer can't read");
+  assert.deepEqual(score("On $x^2$. a $y$", "Contents $x^2$. On $x^2$. a $y$"), { ...none, formulas: 2, correct: 2, repeated: 1 }, "printed twice, as in a list of contents");
+  assert.deepEqual(score("\\begin{center}$x = y$\\end{center} $z$", "$$x = y$$ $z$"), { ...none, formulas: 2, correct: 1, style: 1 }, "right, but as a display");
+  assert.deepEqual(score("\\[a = b\\] \\[c = d\\]", "$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$"), { ...none, formulas: 2, correct: 2 }, "two displays in a row, copied as one");
+});
+
+test("takes a list of formulas as the source", () => {
+  assert.equal(scoreDocument([{ display: false, tex: "x" }, { display: true, tex: "y" }], "$x$ $$y$$").correct, 2);
+});
+
+test("what authors write in their own ways and prints the same", () => {
+  same("\\left<x, y\\right>", "\\langle x, y\\rangle");
+  same("a \\coloneqq b", "a := b");
+  same("A^{'}_{B^{'}}", "A'_{B'}");
+  same("{n \\brack k}", "\\begin{bmatrix} n \\\\ k \\end{bmatrix}");
+  differ("{n \\brack k}", "\\begin{bmatrix} k \\\\ n \\end{bmatrix}");
+  differ("A^{'}", "A");
+  same("\\begin{array}{l} a \\\\ [1.5ex] b \\end{array}", "\\begin{array}{l} a \\\\ b \\end{array}");
+  differ("\\begin{array}{l} a \\\\ [1] b \\end{array}", "\\begin{array}{l} a \\\\ b \\end{array}");
+  same("x_1,...,x_n", "x_1, \\dots, x_n");
+  differ("x_1..x_n", "x_1 \\dots x_n");
+  same("a \\xrightarrow[]{} b", "a \\longrightarrow b");
+  differ("a \\xrightarrow{f} b", "a \\longrightarrow b");
+  same("\\widehat{\\underline{x}}", "\\underline{\\widehat{x}}");
+  differ("\\widehat{\\overline{x}}", "\\overline{\\widehat{x}}");
+  same("{\\operatorname*{\\mathbb{R}}}^2_+", "\\mathbb{R}_+^2");
+  differ("\\operatorname*{\\mathbb{R}}", "\\mathrm{R}");
+});
+
+test("text takes on the italics of a theorem without its source saying so", () => {
+  const { correct, style, wrong } = scoreDocument("On $x = 0 \\text{ on } A$", "On $x = 0 \\mathit{on} A$");
+  assert.deepEqual([correct, style, wrong], [0, 1, 0]);
+  assert.equal(scoreDocument("On $x = 0 \\log A$", "On $x = 0 \\mathit{log} A$").wrong, 1, "not a text");
+  assert.equal(scoreDocument("On $x = 0 \\text{ on } A$", "On $x = 0 \\mathit{on} \\mathrm{A}$").wrong, 1, "a letter of the formula");
+});
+
+test("an array without brackets is a formula of several lines", () => {
+  const source = "\\[\\begin{array}{c} \\displaystyle a = b, \\\\[1ex] \\displaystyle c = d. \\end{array}\\]";
+  const { correct } = scoreDocument(source, "$$a = b,$$ $$c = d.$$");
+  assert.equal(correct, 1);
+  assert.equal(scoreDocument("\\begin{equation} \\begin{aligned} a &= b \\\\ c &= d \\end{aligned}, \\end{equation}", "$$\\begin{aligned} a &= b \\\\ c &= d, \\end{aligned}$$").correct, 1, "a comma after the last line");
+});
+
+test("a formula in a bold heading is bold without its source saying so", () => {
+  const { correct, style, wrong } = scoreDocument("The case $x_1 = 2$", "The case $\\boldsymbol{x}_{\\mathbf{1}} = \\mathbf{2}$");
+  assert.deepEqual([correct, style, wrong], [0, 1, 0]);
+  assert.equal(scoreDocument("The case $x_1 = y$", "The case $\\boldsymbol{x}_1 = y$").wrong, 1, "only a part of it is bold");
 });

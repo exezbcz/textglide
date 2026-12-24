@@ -20,5 +20,5 @@ for (const file of args.filter((a) => a.endsWith(".tex"))) {
   if (show) for (const p of problems) console.log(`${path.basename(file)} ${p.kind}\n   source ${p.source.join("\n          ")}\n   copied ${p.copied.join("\n          ")}`);
 }
 const sum = (key) => table.reduce((n, row) => n + row[key], 0);
-if (table.length > 1) table.push({ document: "total", ...Object.fromEntries(["pages", "formulas", "correct", "fallback", "wrong", "extra"].map((k) => [k, sum(k)])) });
+if (table.length > 1) table.push({ document: "total", ...Object.fromEntries(["pages", "formulas", "correct", "fallback", "wrong", "extra", "style", "repeated", "unread"].map((k) => [k, sum(k)])) });
 console.table(table);

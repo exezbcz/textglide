@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, before, test } from "node:test";
-import { readCases } from "./latex/cases.mjs";
+import { printed, readCases } from "./latex/cases.mjs";
 import { copyDocument, copyPage, openPdf } from "./latex/copy.mjs";
 import { scoreDocument, verdict } from "./latex/score.mjs";
 
 const here = new URL("./latex/", import.meta.url).pathname;
-const setups = ["cm", "lm", "times", "unicode", "katex"];
+const setups = ["cm", "lm", "times", "mathptmx", "unicode", "katex"];
 const lists = [["formulas.txt", "pdf"], ["formulas-2.txt", "pdf-2"], ["formulas-3.txt", "pdf-3"]];
 const cases = lists.flatMap(([list, folder]) => readCases(fs.readFileSync(`${here}${list}`, "utf8")).map((c) => ({ ...c, folder })));
 const pdfs: Record<string, Awaited<ReturnType<typeof openPdf>>> = {};
@@ -23,7 +23,7 @@ async function copies(source: string, only = setups) {
   assert.ok(found, `no such case: ${source}`);
   for (const setup of only) {
     const copied = await copyPage(pdfs[`${found.folder}/${setup}`], found.page, { latex: true });
-    assert.equal(verdict(found.tex, copied), "correct", `${setup}: ${source} came out as ${copied}`);
+    assert.equal(verdict(printed(found.tex, setup), copied), "correct", `${setup}: ${source} came out as ${copied}`);
   }
 }
 
@@ -58,6 +58,7 @@ const groups: Record<string, string[]> = {
   "a matrix with a line between its columns": ["\\left[\\begin{array}{ccc|c} 1 & 2 & -1 & 3 \\\\ 0 & 1 & 4 & -2 \\\\ 0 & 0 & 1 & 5 \\end{array}\\right]"],
   "a sign made of two others": ["G/\\ker\\varphi \\cong \\operatorname{im}\\varphi"],
   "a fraction behind a long index": ["\\bar{x} \\pm t_{n-1,\\,1-\\alpha/2} \\frac{s}{\\sqrt{n}}"],
+  "a letter with a line through it": ["\\hbar", "[\\hat{x}, \\hat{p}] = i\\hbar"],
   "prose with symbols that are not math": [
     "The k-means method (see Section 2) is a well-known idea.",
     "\\textbullet{} First point of the list, with a dash --- like this one.",
@@ -75,7 +76,7 @@ test("writes almost nothing wrong, on every formula there is", async () => {
   for (const c of cases) {
     for (const setup of setups) {
       const copied = await copyPage(pdfs[`${c.folder}/${setup}`], c.page, { latex: true });
-      const result = verdict(c.tex, copied);
+      const result = verdict(printed(c.tex, setup), copied);
       if (result === "correct") correct++;
       if (result === "wrong") wrong.push(`${c.folder}/${setup} p${c.page}: ${c.source} came out as ${copied}`);
     }
@@ -85,10 +86,10 @@ test("writes almost nothing wrong, on every formula there is", async () => {
 });
 
 test("documents: no formula is wrong, and none is made up", async () => {
-  for (const name of ["doc1", "doc2", "doc3", "doc4", "doc5", "doc6", "doc7"]) {
+  for (const name of ["doc1", "doc2", "doc3", "doc4", "doc5", "doc6", "doc7", "doc8", "doc9"]) {
     const { source, copied } = await copyDocument(`${here}documents/${name}.tex`);
     const score = scoreDocument(source, copied);
-    assert.deepEqual([score.wrong, score.extra], [0, 0], JSON.stringify(score.problems.filter((p: { kind: string }) => p.kind !== "fallback"), null, 1));
+    assert.deepEqual([score.wrong, score.extra, score.style, score.repeated], [0, 0, 0, 0], JSON.stringify(score.problems.filter((p: { kind: string }) => p.kind !== "fallback"), null, 1));
     assert.ok(score.correct >= 0.9 * score.formulas, `${name}: ${score.correct} of ${score.formulas}`);
   }
 });

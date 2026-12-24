@@ -2,7 +2,7 @@
 import { buildPageLayout, type RawPositionedRun } from "../layout.ts";
 import { extractSliceText, forEachRunSlice, type ExtractTextOptions } from "../text.ts";
 import type { PageLayout } from "../types.ts";
-import type { Glyph, PageInk, Shape } from "./glyphs.ts";
+import { SHORT_WORDS, type Glyph, type PageInk, type Shape } from "./glyphs.ts";
 import type { GivenFormula } from "./mathml.ts";
 import { DRAWN, glyphsOf, lostOf, Reader } from "./parse.ts";
 import { FUNCTIONS, join, kindsOf, rowSize, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
@@ -41,7 +41,8 @@ type Sort = "math" | "word" | "function" | "letter" | "number" | "operator" | "o
 function sortOf(e: Elem): Sort {
   const { base } = e;
   if (!base) return "math";
-  if (base.tex !== undefined || (base.math && !base.error)) return "math";
+  // A symbol that nobody knows belongs to the formula too, and spoils it
+  if (base.tex !== undefined || (base.math && (!base.error || !base.char))) return "math";
   const char = base.char;
   if (isLetters(char)) {
     if (char.length === 1 && hasScripts(e) && !e.error) return "math";
@@ -85,8 +86,10 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
     if (mod(from)) return true;
     // Brackets of a math font, or right after a letter of a formula, may hold words: P(rain)
     const own = (sorts[from] === "math" && sorts[to] === "math") || (from > 0 && math[from - 1] && gap(from) < 0.2 && to - from < 5);
-    const name = (k: number) => k + 1 < to && baseChar(elems[k + 1]) === "(" && gap(k + 1) < 0.06;
-    for (let k = from + 1; k < to; k++) if ((sorts[k] === "word" && !own && !name(k)) || (gap(k) > 0.85 && k > from + 1)) return false;
+    const name = (k: number) => k + 1 < to && /^[([{]$/u.test(baseChar(elems[k + 1])) && gap(k + 1) < 0.06;
+    // In |x⟩⟨x|, since |y⟩ the brackets in the middle look like a pair
+    const between = (k: number) => baseChar(elems[from]) === "⟨" && gap(k) > 0.2 && gap(k + 1) > 0.2;
+    for (let k = from + 1; k < to; k++) if ((sorts[k] === "word" && (!own || between(k)) && !name(k)) || (gap(k) > 0.85 && k > from + 1)) return false;
     return to > from + 1;
   };
   const include = (from: number, to: number) => {
@@ -107,7 +110,7 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
     changed = false;
     for (let i = 0; i < elems.length; i++) {
       const to = partner.get(i);
-      if (to !== undefined && to > i && math[i] && !math[i - 1] && i > 0 && gap(i) < 0.06 && ["word", "function"].includes(sorts[i - 1]) && elems[i - 1].base!.alphabet === "rm" && math.slice(i, to).every(Boolean)) {
+      if (to !== undefined && to > i && math[i] && !math[i - 1] && i > 0 && gap(i) < (elems[i].base!.centred ? 0.19 : 0.06) && ["word", "function"].includes(sorts[i - 1]) && elems[i - 1].base!.alphabet === "rm" && math.slice(i, to).every(Boolean)) {
         changed = include(i - 1, to) || changed;
       }
       if (to !== undefined && to > i && inside(i, to) && !(math[i] && math[to] && math.slice(i, to).every(Boolean))) {
@@ -131,7 +134,8 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
           yes = near(0.2);
           break;
         case "letter":
-          yes = near(0.27);
+          // "a C¹ function": a word space away, these are words
+          yes = near(/^[aAI]$/u.test(baseChar(elems[i])) && !elems[i].base!.math ? 0.12 : 0.27);
           break;
         case "function":
           yes = (right && gap(i + 1) < 0.27) || (left && binds(i - 1) && gap(i) < 0.6) || (left && gap(i) < 0.2);
@@ -140,6 +144,8 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
           // The space around a relation grows with the spaces of a line of text, on both sides alike
           yes = left && right && kinds[i] === "rel" && baseChar(elems[i]) !== ":" && gap(i) < 1.2 && Math.abs(gap(i) - gap(i + 1)) < (elems[i + 1].base?.tex ? 0.25 : 0.12);
           yes ||= (left && gap(i) < 0.6 && ((free(i + 1) && gap(i + 1) < 0.6) || i + 1 === elems.length)) || (right && gap(i + 1) < 0.6 && ((free(i - 1) && gap(i) < 0.6) || i === 0));
+          // After a colon of the text comes a space, and in formulas only a map is written that way
+          if (baseChar(elems[i]) === ":" && gap(i) < 0.1 && gap(i + 1) > 0.15 && !elems.slice(i + 1, i + 12).some((e, k) => math[i + 1 + k] && /^[→↦⟶⟼↪⇉]$/u.test(baseChar(e)))) yes = false;
           if (baseChar(elems[i]) === ":" && !(right && sorts[i + 1] === "math") && baseChar(elems[i + 1] ?? elems[i]) !== "=") yes = false;
           // f: [a, b] → R
           if (baseChar(elems[i]) === ":" && left && right && partner.has(i + 1) && baseChar(elems[partner.get(i + 1)! + 1] ?? elems[i]) === "→") yes = true;
@@ -147,12 +153,16 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
         case "word":
           // "e.g. = Var" is a name only when an argument follows, which the bracket rule takes care of
           // Units: 5 m s⁻², 1 μF. And names after a relation: x = Re z
-          yes = (left && right && /\d$/u.test(baseChar(elems[i - 1])) && gap(i) < 0.5 && gap(i + 1) < 0.25 && elems[i + 1].base?.alphabet === "rm" && baseChar(elems[i]).length < 4) ||
+          yes = (left && right && !SHORT_WORDS.has(baseChar(elems[i])) && /\d$/u.test(baseChar(elems[i - 1])) && gap(i) < 0.5 && gap(i + 1) < 0.25 && elems[i + 1].base?.alphabet === "rm" && baseChar(elems[i]).length < 4) ||
             (left && baseChar(elems[i - 1]) === "μ" && gap(i) < 0.06 && baseChar(elems[i]).length < 3);
-          if (right && i > 1 && math[i - 2] && kinds[i - 1] === "rel" && gap(i) < 0.6 && gap(i - 1) < 0.6 && gap(i + 1) > 0.1 && gap(i + 1) < 0.22) yes = math[i - 1] = true;
+          // Bold letters of a formula stand together like a word: zᵀBz
+          yes ||= bold(i) && near(0.2);
+          // A name with a thin space on both sides, before a tall bracket: ½ Tr [ … ]
+          yes ||= left && right && elems[i + 1].base!.centred && /^[([{]$/u.test(baseChar(elems[i + 1])) && gap(i) < 0.22 && gap(i + 1) < 0.22 && !SHORT_WORDS.has(baseChar(elems[i]));
+          if (right && i > 0 && (i === 1 || math[i - 2]) && kinds[i - 1] === "rel" && gap(i) < 0.6 && gap(i - 1) < 0.6 && gap(i + 1) > 0.1 && gap(i + 1) < 0.22) yes = math[i - 1] = true;
           break;
         case "other":
-          yes = (/^[!'%]$/u.test(baseChar(elems[i])) && left && gap(i) < 0.05) || (baseChar(elems[i]) === "/" && left && gap(i) < 0.1 && gap(i + 1) < 0.1 && free(i + 1));
+          yes = (/^[!'%]$/u.test(baseChar(elems[i])) && left && gap(i) < 0.05) || (baseChar(elems[i]) === "#" && right && gap(i + 1) < 0.1) || (baseChar(elems[i]) === "/" && left && gap(i) < 0.1 && gap(i + 1) < 0.1 && free(i + 1));
           break;
       }
       if (yes) changed = math[i] = true;
@@ -270,9 +280,9 @@ function linked(a: Box, b: Box, slack: number): boolean {
   if (small.size > SMALL * big.size) return false;
   const off = (small.y - big.y) / big.size;
   const near = small.x0 - big.x1 < 0.4 * big.size && small.x0 > big.x0 - 0.1 * big.size && small.x0 - big.x1 > -0.6 * big.size;
-  if (big.tex) return near && small.y < Math.max(big.top, big.y + 0.5 * big.size) + 0.1 * small.size && small.y > big.bottom - 0.4 * small.size;
+  if (big.tex) return near && small.y < Math.max(big.top, big.y + 0.5 * big.size) + 0.1 * small.size && small.y > Math.min(big.bottom - 0.4 * small.size, big.y - 0.5 * big.size);
   if (beside(big, small)) return true;
-  return near && off < 0.75 && off > -0.5;
+  return near && off < (small.char === "′" ? 0.8 : 0.66) && off > -0.58;
 }
 
 /** Words of prose: words that aren't names of functions. */
@@ -351,6 +361,9 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     return { x0: Math.min(...mates.map((l) => l.x0)), x1: Math.max(...mates.map((l) => l.x1)) };
   }
 
+  /** Where the lines of the text end, when they end at the same place. */
+  const ends = all.flat().flatMap((l) => (l.words > 3 ? [l.x1] : []));
+  const margins = ends.filter((x) => ends.filter((other) => Math.abs(other - x) < 0.6).length > 2);
   for (const lines of all) {
     let stack: Display[] = [];
     for (const line of lines) {
@@ -398,7 +411,8 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     return !all.flat().some((other) => {
       if (other === line || other.x1 < line.x0 || other.x0 > line.x1 || !other.words) return false;
       const room = other.y > line.y ? other.bottom - line.top : line.bottom - other.top;
-      return room < 0.55 * line.size;
+      // Around something tall TeX leaves next to nothing, unless it is a display
+      return room < (line.top - line.bottom > 1.7 * line.size ? 0.3 : 0.55) * line.size;
     });
   }
 
@@ -412,19 +426,28 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   }
 
   /** The whole line as one display formula, or null when it is a line of text. */
-  function displayOf(line: Line, column: { x0: number; x1: number } | null): Display | null {
+  function displayOf(line: Line, column: { x0: number; x1: number } | null, numbered?: { tag: string; glyphs: Glyph[] }): Display | null {
     let { elems } = line;
     const { size } = line;
     const kinds = kindsOf(elems);
-    let tag = "";
+    let tag = numbered?.tag ?? "";
     const last = elems.length - 1;
     // An equation number stands alone at the margin
+    if (baseChar(elems[0]) === "(") {
+      const to = elems.findIndex((e) => baseChar(e) === ")");
+      const inner = elems.slice(1, to).map(baseChar).join("");
+      if (to > 0 && to < last && /^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && !hasScripts(elems[to]) && elems[to + 1].x0 - elems[to].x1 > 1.5 * size && (!column || Math.abs(line.x0 - column.x0) < 0.3 * size)) {
+        tag = inner;
+        elems = elems.slice(to + 1);
+        return displayOf({ ...line, elems, math: line.math.slice(to + 1), x0: elems[0].x0 }, column, { tag, glyphs: line.elems.flatMap(glyphsOf) });
+      }
+    }
     if (baseChar(elems[last]) === ")") {
       let from = last;
       while (from > 0 && baseChar(elems[from]) !== "(") from--;
       const inner = elems.slice(from + 1, last).map(baseChar).join("");
       const apart = from > 0 ? elems[from].x0 - elems[from - 1].x1 : 0;
-      if (/^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && (apart > 2 * size || (column && apart > 0.9 * size && Math.abs(line.x1 - column.x1) < 0.3 * size))) {
+      if (/^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && (apart > 2 * size || (apart > 0.27 * size && margins.some((x) => Math.abs(line.x1 - x) < 0.3 * size)))) {
         tag = inner;
         elems = elems.slice(0, from);
       }
@@ -437,7 +460,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       if (/^[([{]$/u.test(baseChar(e))) depth++;
       if (/^[)\]}]$/u.test(baseChar(e))) depth--;
       if (!isProse(e) || line.math[i] || depth > 0) return false;
-      if (baseChar(elems[i + 1] ?? e) === "(" && gapAt(i + 1) < 0.1) return false;
+      if (/^[([{]$/u.test(baseChar(elems[i + 1] ?? e)) && gapAt(i + 1) < 0.2) return false;
       if (i > 0 && /\d$/u.test(baseChar(elems[i - 1])) && gapAt(i) < 0.5 && !(elems[i + 1] && isProse(elems[i + 1]))) return false;
       const alone = (from: number, step: number) => {
         let k = from;
@@ -448,16 +471,23 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       return !(alone(i, -1) && alone(i, 1));
     });
     // A row of a table has many parts, and most of them say nothing about how things relate
-    const parts = elems.reduce<Kind[][]>((all, e, i) => (gapAt(i) > 0.9 && !(baseChar(e) === "(" && baseChar(elems[i + 1] ?? e) === "mod") ? [...all, [kinds[i]]] : (all.at(-1)!.push(kinds[i]), all)), []);
-    if (parts.length > 3 && parts.filter((part) => part.includes("rel")).length < parts.length / 2) return null;
+    const kindAt = (i: number) => (isProse(elems[i]) ? "word" : kinds[i]);
+    const parts = elems.reduce<Array<Array<Kind | "word">>>((all, e, i) => (gapAt(i) > 0.9 && !(baseChar(e) === "(" && baseChar(elems[i + 1] ?? e) === "mod") ? [...all, [kindAt(i)]] : (all.at(-1)!.push(kindAt(i)), all)), []);
+    const formulas = parts.filter((part) => !(part.length === 1 && part[0] === "word"));
+    const signs = formulas.filter((part) => part.includes("rel"));
+    if (parts.length > 3 && signs.length < formulas.length / 2 && !signs.some((part) => part.length === 1)) return null;
+    if (parts.length > 2 && elems.every((e) => /^([\d.,]+|[−+±%()])$/u.test(baseChar(e)) && !hasScripts(e))) return null;
     const seeds = elems.filter((e) => sortOf(e) === "math" && !(STRAY.test(baseChar(e)) && !hasScripts(e)));
     if (!seeds.length) return null;
+    // A line of text with formulas in it, no wider apart than other lines
+    if (prose.length && !tag && !setApart(line)) return null;
     // The lines of a short paragraph don't show how wide the column is, but the page may
     const onPage = Math.abs((line.x0 + x1) / 2 - (ink.left + ink.width / 2)) < 0.02 * ink.width;
     // A display as wide as the column has no room beside it, but above and below
     const proseWidth = prose.reduce((sum, e) => sum + e.x1 - e.x0, 0);
     const quad = elems.some((_, i) => i > 0 && gapAt(i) > 0.9);
-    const filling = line.math[0] && elems.length > 4 && kinds.includes("rel") && (!prose.length || (quad && proseWidth < 0.3 * (x1 - line.x0))) && setApart(line);
+    const named = isProse(elems[0]) && !prose.includes(elems[0]) && /^[([{]$/u.test(baseChar(elems[1] ?? elems[0]));
+    const filling = (line.math[0] || named) && elems.length > 4 && kinds.includes("rel") && (!prose.length || (quad && proseWidth < 0.3 * (x1 - line.x0))) && setApart(line);
     if (filling) {
       // Nothing more to ask
     } else if (!column) {
@@ -467,6 +497,8 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       // The last line of a paragraph that is set in, such as an item of a list
       const follows = all.flat().some((o) => o.words > 1 && o.elems.slice(0, 3).some((e) => Math.abs(e.x0 - line.x0) < 0.2 * size) && o.y > line.y && o.y - line.y < 1.6 * size);
       if (follows && !tag) return null;
+      // The words of a line of text can be far apart, but it starts with one, right at the margin
+      if (!tag && left < 0.3 * size && isProse(elems[0]) && !line.math[0] && !named) return null;
       const centred = Math.abs(left - right) < 0.06 * (column.x1 - column.x0) + size || (onPage && left > 1.8 * size);
       if (tag ? left < 0.5 * size : left < 1.2 * size && !(x1 - line.x0 > 0.85 * (column.x1 - column.x0) && !prose.length && centred)) return null;
       if (prose.length && !tag && (!centred || left < 1.8 * size)) return null;
@@ -474,7 +506,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     }
     // A heading with a symbol in it is still a heading
     if (prose.length > 2 && proseWidth > 0.55 * (x1 - line.x0)) return null;
-    return { line: { ...line, x1 }, elems, tag, glyphs: line.elems.flatMap(glyphsOf) };
+    return { line: { ...line, x1 }, elems, tag, glyphs: numbered?.glyphs ?? line.elems.flatMap(glyphsOf) };
   }
 
   function flush(stack: Display[]) {
@@ -544,8 +576,10 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
         const unit = /\d$/u.test(baseChar(elems[end - 1])) && !hasScripts(elems[end - 1]) && elems[end].base?.alphabet === "rm" && isLetters(baseChar(elems[end]));
         const mod = [end, end - 1].some((k) => baseChar(elems[k]) === "mod" || (baseChar(elems[k]) === "(" && baseChar(elems[k + 1] ?? elems[k]) === "mod"));
         const loose = bar || mod || ["rel", "bin"].includes(kinds[end]) || ["rel", "bin", "punct"].includes(kinds[end - 1]);
+        // A sign that stands apart from what comes before it, but not from what comes after: the next cell of a table
+        if (kinds[end] === "bin" && gap > 0.5 && end + 1 < elems.length && elems[end + 1].x0 - elems[end].x1 < 0.12 * size) break;
         // What a sum or an integral is taken of stands a little further off
-        if (gap > (loose ? 1.2 : unit ? 0.5 : kinds[end - 1] === "op" ? 0.45 : hasScripts(elems[end - 1]) ? 0.35 : 0.29)) break;
+        if (gap > (loose ? 1.2 : unit ? 0.5 : kinds[end - 1] === "op" || kinds[end - 1] === "inner" ? 0.45 : hasScripts(elems[end - 1]) ? 0.35 : 0.29)) break;
         end++;
       }
       const part = elems.slice(i, end);
@@ -570,14 +604,17 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     return null;
   }
 
-  /** Refuse a formula with a bracket that is never closed or never opened. */
+  /** Refuse a formula with a bracket that is never closed or never opened. In |x⟩ and ⟨x| a bar takes its place. */
   function balanced(elems: readonly Elem[]): null {
-    let depth = 0;
+    let [depth, angles, bars] = [0, 0, 0];
     for (const e of elems) {
-      if (/^[([{⟨⌊⌈]$/u.test(baseChar(e))) depth++;
-      if (/^[)\]}⟩⌋⌉]$/u.test(baseChar(e))) depth--;
+      const char = baseChar(e);
+      if (/^[([{⌊⌈]$/u.test(char)) depth++;
+      if (/^[)\]}⌋⌉]$/u.test(char)) depth--;
+      if (/^[⟨⟩]$/u.test(char)) angles += char === "⟨" ? 1 : -1;
+      if (/^[|∣]$/u.test(char)) bars++;
     }
-    if (depth) throw new Unsure("a bracket without its partner");
+    if (depth || Math.abs(angles) > bars) throw new Unsure("a bracket without its partner");
     return null;
   }
 
@@ -590,7 +627,9 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     const top = Math.max(...boxes.map((b) => b.top));
     const bottom = Math.min(...boxes.map((b) => b.bottom));
     for (const s of leftover) {
-      if (s.x0 < x1 && s.x1 > x0 && s.y0 < top + 1 && s.y1 > bottom - 1) {
+      // A line just as wide as something in the formula can lie further off than the lines of a table
+      const over = s.rule && s.x0 > x0 - 1 && s.x1 < x1 + 1 ? 0.3 * Math.max(...boxes.map((b) => b.size)) : 1;
+      if (s.x0 < x1 && s.x1 > x0 && s.y0 < top + over && s.y1 > bottom - over) {
         failed.push({ glyphs: [{ x0: s.x0, x1: s.x1, top: s.y1, bottom: s.y0 }], alone: true });
         throw new Unsure("a line or drawing that was not understood");
       }
@@ -622,7 +661,8 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       x1: line?.x1 ?? Math.max(...glyphs.map((g) => g.x1)),
       y: line?.y ?? glyphs[0].y,
       opens: ["rel", "bin"].includes(raw.at(-1) ?? "") || kinds.at(-1) === "punct",
-      continues: ["rel", "bin"].includes(raw[0] ?? ""),
+      // A minus that touches its number is a sign, and starts a formula
+      continues: raw[0] === "rel" || (raw[0] === "bin" && !(rows[0][1] && rows[0][1].x0 - rows[0][0].x1 < 0.12 * size)),
     };
     found.formulas.push(formula);
     for (const glyph of glyphs) found.owner.set(glyph, formula);
@@ -647,19 +687,49 @@ function joinBlocks(layout: PageLayout, ink: PageInk): (id: number) => number {
   }
   // Everything between two tall brackets of the same height belongs together, however wide the gaps of a matrix are
   const tall = [
-    ...ink.glyphs.filter((g) => /^[()[\]{}|‖⟨⟩⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭⎪]$/u.test(g.char) && (g.centred || g.top - g.bottom > 1.3 * g.size)).map((g) => ({ x0: g.x0, x1: g.x1, top: g.top, bottom: g.bottom, size: g.size })),
-    ...ink.shapes.filter((s) => /^[()[\]|]$/u.test(DRAWN[s.start] ?? "")).map((s) => ({ x0: s.x0, x1: s.x1, top: s.y1, bottom: s.y0, size: 10 })),
+    ...ink.glyphs.filter((g) => /^[()[\]{}|‖⟨⟩⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭⎪]$/u.test(g.char) && (g.centred || g.top - g.bottom > 1.3 * g.size)).map((g) => ({ char: g.char, x0: g.x0, x1: g.x1, top: g.top, bottom: g.bottom, size: g.size })),
+    ...ink.shapes.filter((s) => /^[()[\]|]$/u.test(DRAWN[s.start] ?? "")).map((s) => ({ char: DRAWN[s.start], x0: s.x0, x1: s.x1, top: s.y1, bottom: s.y0, size: 10 })),
   ].sort((a, b) => a.x0 - b.x0);
   const at = layout.runs.filter((run) => run.text.trim()).map(({ blockId, rect: r }) => ({
     blockId, x0: ink.left + r.x * ink.width, x1: ink.left + (r.x + r.width) * ink.width,
     y0: ink.bottom + (1 - r.y - r.height) * ink.height, y1: ink.bottom + (1 - r.y) * ink.height,
   }));
   tall.forEach((open, i) => {
-    const close = tall.slice(i + 1).find((c) => c.x0 > open.x1 - 0.1 && Math.abs(c.top - open.top) < 0.3 * open.size && Math.abs(c.bottom - open.bottom) < 0.3 * open.size);
+    if (/^[)\]}⟩⎞⎟⎠⎤⎥⎦⎫⎬⎭]$/u.test(open.char)) return;
+    const close = tall.slice(i + 1).find((c) => !/^[([{⟨⎛⎜⎝⎡⎢⎣⎧⎨⎩]$/u.test(c.char) && c.x0 > open.x1 - 0.1 && Math.abs(c.top - open.top) < 0.3 * open.size && Math.abs(c.bottom - open.bottom) < 0.3 * open.size);
     if (!close) return;
     const inside = at.flatMap((p) => (p.x1 > open.x0 && p.x0 < close.x1 && Math.min(p.y1, open.top) - Math.max(p.y0, open.bottom) > 0.6 * (p.y1 - p.y0) ? [p.blockId] : []));
     for (const k of inside) parent[find(k)] = find(inside[0]);
   });
+  // So does what stands right over and right under the line of a fraction
+  for (const s of ink.shapes) {
+    if (!s.rule) continue;
+    const near = at.filter((p) => (p.x0 + p.x1) / 2 > s.x0 && (p.x0 + p.x1) / 2 < s.x1 && p.y0 < s.y1 + 0.5 * (p.y1 - p.y0) && p.y1 > s.y0 - 0.5 * (p.y1 - p.y0));
+    const [over, under] = [near.filter((p) => p.y0 + p.y1 > 2 * s.y1), near.filter((p) => p.y0 + p.y1 < 2 * s.y0)];
+    // A line that long is one of a table, unless something stands right in the middle of it
+    const long = s.x1 - s.x0 > 0.4 * ink.width && ![over, under].some((side) => side.length > 0 && Math.abs(Math.min(...side.map((p) => p.x0)) + Math.max(...side.map((p) => p.x1)) - s.x0 - s.x1) < 2 && Math.max(...side.map((p) => p.x1)) - Math.min(...side.map((p) => p.x0)) < 0.5 * (s.x1 - s.x0));
+    if (over.length && under.length && !long) for (const p of near) parent[find(p.blockId)] = find(near[0].blockId);
+  }
+  // So do small letters that touch a large one
+  for (const p of at) {
+    for (const q of at) {
+      const [small, large] = [p.y1 - p.y0, q.y1 - q.y0];
+      if (p.blockId === q.blockId || small > 0.87 * large || p.x0 - q.x1 > 0.15 * large || p.x0 - q.x1 < -0.1 * large) continue;
+      if (Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0) > 0.3 * small) parent[find(p.blockId)] = find(q.blockId);
+    }
+  }
+  // So do an operator, what stands beside it and its limits
+  for (const op of ink.glyphs) {
+    if (!op.centred || !/^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u.test(op.char)) continue;
+    const mid = (op.top + op.bottom) / 2;
+    const own = at.flatMap((p) => {
+      const beside = p.y0 < mid && p.y1 > mid && p.x0 < op.x1 + 0.5 * op.size && p.x1 > op.x0 - 0.5 * op.size;
+      const limit = p.y1 - p.y0 < 0.87 * op.size && p.x0 < op.x1 && p.x1 > op.x0 && p.y0 < op.top + 0.4 * op.size && p.y1 > op.bottom - 0.4 * op.size;
+      return beside || limit ? [p.blockId] : [];
+    });
+    const home = layout.runs.find((run) => run.itemIndex === op.item)?.blockId;
+    for (const k of home === undefined ? own : [...own, home]) parent[find(k)] = find(own[0] ?? k);
+  }
   return (id) => (id >= 0 && id < parent.length ? find(id) : id);
 }
 

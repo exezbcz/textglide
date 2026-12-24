@@ -177,18 +177,24 @@ export function rowSize(elems: readonly Elem[]): number {
   return size || Math.max(0, ...elems.map((e) => e.base?.size ?? 0));
 }
 
+/** The words of a theorem are in italics, which says nothing about a formula. */
+const italicWord = (box: Box) => box.alphabet === "it" && isWord(box) && !box.math;
+
 /** The words of a row that stand together as text: "if", "for all", "otherwise". */
 function textRun(elems: readonly Elem[], from: number, size: number): number {
   let end = from;
   const plain = (i: number) => {
     const e = elems[i];
     const box = e?.base;
-    return !!box && !e.sub.length && !e.sup.length && !box.tex && box.alphabet !== "it" && (isWord(box) || /^[a-zA-Z.,;:'’-]$/u.test(box.char)) && !box.centred;
+    return !!box && !e.sub.length && !e.sup.length && !box.tex && (/^(rm|bf|sf|tt)$/u.test(box.alphabet) || italicWord(box)) && (isWord(box) || /^[a-zA-Z.,;:'’-]$/u.test(box.char)) && !box.centred;
   };
   while (plain(end)) {
     if (end > from) {
       const gap = elems[end].x0 - elems[end - 1].x1;
       if (gap > size * 0.8) break;
+      // A single letter in another style than the word beside it is a symbol
+      const [last, next] = [elems[end - 1].base!, elems[end].base!];
+      if (last.alphabet !== next.alphabet && [last, next].some((b) => /^[a-zA-Z]$/u.test(b.char) && b.alphabet !== "rm")) break;
     }
     end++;
   }
@@ -223,7 +229,7 @@ export function write(elems: readonly Elem[], inScript = false): string {
     const known = words.length === 1 && symbolOf(words[0].base!.char) && words[0].base!.alphabet === "rm";
     const after = end > i && elems[end] ? elems[end].x0 - elems[end - 1].x1 : 0;
     const before = gap > size * 0.2 && gap < size * 0.8 && kinds[i - 1] !== "rel" && kinds[i - 1] !== "bin" && i > 0;
-    if (words.length && !known && (spaced || (words.length && words[0].base!.alphabet === "rm" && ((after > size * 0.2 && kinds[end] !== "rel" && kinds[end] !== "bin") || before)))) {
+    if (words.length && !known && (spaced || ((words[0].base!.alphabet === "rm" || italicWord(words[0].base!)) && ((after > size * 0.2 && kinds[end] !== "rel" && kinds[end] !== "bin") || before)))) {
       let text = before ? " " : "";
       for (let k = i; k < end; k++) {
         if (k > i && elems[k].x0 - elems[k - 1].x1 > size * 0.2) text += " ";
@@ -256,9 +262,11 @@ export function write(elems: readonly Elem[], inScript = false): string {
     if (e.sub.length) tex += sub(write(e.sub, true));
     if (rest) tex = count ? `${e.base ? tex.replace(/'+/u, "") : tex}^{${"\\prime".repeat(count)}${/^[a-zA-Z]/u.test(rest) ? " " : ""}${rest}}` : tex + sup(rest);
 
-    const loose = (kind === "rel" || kind === "bin") && !inScript && i > 0;
+    // := is one sign
+    const defines = kind === "rel" && kinds[i - 1] === "rel" && (e.base?.char === "=" || e.base?.char === ":") && gap < 0.05 * size;
+    const loose = (kind === "rel" || kind === "bin") && !inScript && i > 0 && !defines;
     const lead = spacing(gap, i);
-    out = lead || loose || ((kinds[i - 1] === "rel" || kinds[i - 1] === "bin") && !inScript) ? join(`${out}${lead}${/\s$/u.test(out + lead) || !out ? "" : " "}`, tex) : join(out, tex);
+    out = lead || loose || ((kinds[i - 1] === "rel" || kinds[i - 1] === "bin") && !inScript && !defines) ? join(`${out}${lead}${/\s$/u.test(out + lead) || !out ? "" : " "}`, tex) : join(out, tex);
     if (kind === "punct" && i < elems.length - 1) out += " ";
   }
   return out;

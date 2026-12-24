@@ -1,0 +1,102 @@
+[
+ {
+  "id": "2611.04132v1",
+  "field": "math.AP",
+  "title": "Overdetermined boundary problems for maximal graphs"
+ },
+ {
+  "id": "2011.01396v2",
+  "field": "math.NA",
+  "title": "A multipoint stress-flux mixed finite element method for the Stokes-Biot model"
+ },
+ {
+  "id": "2611.04165v1",
+  "field": "math.PR",
+  "title": "The Arc Threshold of the Two-Row Ising Torus: Exact Factorization, an Algebraic Critical Coupling, Uniformity in the Circumference, and the Rate of Convergence"
+ },
+ {
+  "id": "2011.01427v2",
+  "field": "math.AG",
+  "title": "Positivity of the second exterior power of the tangent bundles"
+ },
+ {
+  "id": "2611.04171v2",
+  "field": "math.OC",
+  "title": "Descending Everest, Part II: Oracle Complexity of Minimizing a Sum of Convex $(L_0,L_1)$-Smooth Functions"
+ },
+ {
+  "id": "2011.01467v2",
+  "field": "math.CO",
+  "title": "Semi-invariants of Binary Forms Pertaining to a Unimodality Theorem of Reiner and Stanton"
+ },
+ {
+  "id": "2611.04450v1",
+  "field": "math.ST",
+  "title": "A Bayesian-Geometric Reading of Classical Model-Based Optimal Design"
+ },
+ {
+  "id": "2011.01516v3",
+  "field": "stat.ML",
+  "title": "Quadratic Metric Elicitation for Fairness and Beyond"
+ },
+ {
+  "id": "2611.04097v1",
+  "field": "cs.LG",
+  "title": "ScaleTraj: Scale-Decomposed Human Trajectory Generation"
+ },
+ {
+  "id": "2011.01600v1",
+  "field": "cs.IT",
+  "title": "Nonexistence of perfect permutation codes under the Kendall τ-metric"
+ },
+ {
+  "id": "2611.04094v1",
+  "field": "cs.DS",
+  "title": "A Constant-Factor Approximation for Capacitated Facility Location with Outliers"
+ },
+ {
+  "id": "2011.01391v1",
+  "field": "cs.CV",
+  "title": "Parameter Efficient Deep Neural Networks with Bilinear Projections"
+ },
+ {
+  "id": "2611.04125v2",
+  "field": "eess.SP",
+  "title": "Reconfigurable Antenna-Enhanced ISAC: A Unified Perspective on Electromagnetic Adaptation"
+ },
+ {
+  "id": "2011.01587v2",
+  "field": "hep-th",
+  "title": "The Coulomb and Higgs Branches of $\\mathcal{N}=1$ Theories of Class $\\mathcal{S}_k$"
+ },
+ {
+  "id": "2611.04105v1",
+  "field": "quant-ph",
+  "title": "Anti-distinguishability of quantum channels"
+ },
+ {
+  "id": "2011.01517v2",
+  "field": "gr-qc",
+  "title": "Weak gravity on a $Λ$CDM background"
+ },
+ {
+  "id": "2611.04388v1",
+  "field": "cond-mat.stat-mech",
+  "title": "Capillary Coarsening Drives Re-entrant Statistical Transitions in Early Coffee-Ring Growth"
+ },
+ {
+  "id": "2011.01639v1",
+  "field": "physics.flu-dyn",
+  "title": "A review on turbulent and vortical flow analyses via complex networks"
+ },
+ {
+  "id": "2611.04826v1",
+  "field": "q-fin.MF",
+  "title": "Safe Portfolio Learning from Untrusted Predictions: Signed Trust, Abstention, and Cross-Universe Polarity Failure"
+ },
+ {
+  "id": "2011.02740v1",
+  "field": "econ.TH",
+  "title": "The Evolution of Status Preferences in Anti-Coordination Games"
+ }
+]

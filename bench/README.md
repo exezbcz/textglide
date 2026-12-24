@@ -91,9 +91,23 @@ How often does `textglide/latex` give back the formula that was printed? Two for
 npm run bench:latex                    # the formulas, one per page
 npm run bench:latex -- --show wrong    # with every copy that is wrong
 npm run bench:latex:documents
+npm run bench:latex:papers -- folder --download    # 20 papers from arXiv, 35 MB
 ```
 
-**On formulas it had never seen.** 160 formulas and 4 documents were written by somebody who had not seen the reader, and measured once before anything was changed. This is the number to go by:
+**On published papers.** 20 papers from arXiv, 494 pages, 13,668 formulas. The rule was fixed beforehand: the first paper submitted from 3 November on in each of 20 fields, half from 2020 and half from 2026, skipping those without LaTeX source. The whole paper is selected and copied, and the copy is compared with the authors' source.
+
+| 20 papers | Correct | Characters | Wrong |
+| --- | --: | --: | --: |
+| First run, before anything was changed | 9,564 (70.0%) | 2,959 (21.6%) | 1,145 (8.4%) |
+| Now | 11,784 (86.2%) | 1,758 (12.9%) | 126 (0.9%) |
+
+For a paper it has never seen, the first row is the careful guess. The reader was improved with 11 of these papers. Three of them had three quarters of the wrong copies, mostly because of fonts it did not know. It knows those now, but not every font there is.
+
+The other 9 were kept closed until the end, and only their scores were seen. They went from 87.8% to 89.3% correct and from 1.4% to 0.8% wrong. They were picked after the first run and had few problems with fonts, so they are the easier ones.
+
+Per paper, between 70% and 97% is correct now, and at most 3.1% wrong. Nearly all that is still wrong is a formula cut into two, or joined with a word, a number or a formula beside it. The copies also have 650 formulas that are not in the source, 499 of them labels in the figures of one paper.
+
+**On made-up formulas it had never seen.** 160 formulas and 4 documents were written by somebody who had not seen the reader, and measured once before anything was changed:
 
 | Never seen before | Formulas | Correct | Characters | Wrong |
 | --- | --: | --: | --: | --: |
@@ -105,13 +119,14 @@ In the documents, 2 rows of tables also came out as formulas. Most of the "chara
 
 An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong.
 
-**On the formulas in this repo.** The reader has been improved with these, so they only show that nothing got worse: 2,834 of 2,855 correct (99.3%), 21 as characters, 0 wrong. In the 7 documents 664 of 691 are correct, 27 are characters and 0 are wrong.
+**On the formulas in this repo.** The reader has been improved with these, so they only show that nothing got worse: 3,378 of 3,426 correct (98.6%), 48 as characters, 0 wrong. In the 9 documents 761 of 792 are correct, 31 are characters and 0 are wrong.
 
-The five ways are pdfLaTeX with Computer Modern, Latin Modern and Times, LuaLaTeX with Latin Modern Math, and KaTeX printed by Chrome.
+The five ways are pdfLaTeX with Computer Modern, Latin Modern and Times, LuaLaTeX with Latin Modern Math, and KaTeX printed by Chrome. The formulas in this repo are also set a sixth way, with the older Times package mathptmx.
 
-**Time.** Reading a page takes about 8 ms, once, when a selection first reaches it, and 22 ms at most. Writing the text of a full page takes about 0.5 ms. Measured on 11 pages in Chromium and WebKit on an Apple M3 Pro.
+**Time.** Reading a page takes about 10 ms, once, when a selection first reaches it, and 22 ms at most. Writing the text of a full page takes about 0.5 ms. Measured on 11 pages in Chromium and WebKit on an Apple M3 Pro.
 
 ### What it doesn't tell you
 
 - Everything here was set by TeX or KaTeX. Word, InDesign and scanned books were not measured.
-- The PDFs were made for this test. Published papers use more fonts and more unusual layouts.
+- 20 papers are not many, and each has fonts and habits of its own. A paper with a font the reader does not know can do as badly as the worst ones did in the first run.
+- What counts as correct is what the authors' source says. The test itself could not read 23 of its formulas, and left them out.

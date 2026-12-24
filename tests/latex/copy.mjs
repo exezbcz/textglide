@@ -41,9 +41,14 @@ export async function copyPage(pdf, pageNumber, { latex = false, report, layout,
 /** The body of a .tex file, and the text copied from all pages of the PDF beside it. */
 export async function copyDocument(file) {
   const source = fs.readFileSync(file, "utf8").replace(/^[\s\S]*?\\begin\{document\}/u, "").replace(/\\end\{document\}[\s\S]*$/u, "");
-  const pdf = await openPdf(file.replace(/\.tex$/u, ".pdf"));
+  return { source, ...(await copyPdf(file.replace(/\.tex$/u, ".pdf"))) };
+}
+
+/** The text copied from all pages of a PDF, joined as in a selection over all of them. */
+export async function copyPdf(file, { latex = true } = {}) {
+  const pdf = await openPdf(file);
   const pages = [];
-  for (let n = 1; n <= pdf.numPages; n++) pages.push(await copyPage(pdf, n, { latex: true }));
+  for (let n = 1; n <= pdf.numPages; n++) pages.push(await copyPage(pdf, n, { latex }));
   await pdf.loadingTask.destroy();
-  return { source, copied: joinMultiPageText(pages), pages: pages.length };
+  return { copied: joinMultiPageText(pages), pages: pages.length };
 }

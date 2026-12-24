@@ -21,7 +21,8 @@
     "bench:speed": "node bench/speed.mjs",
     "bench:size": "node bench/size.mjs",
     "bench:latex": "node --experimental-strip-types bench/latex.mjs",
-    "bench:latex:documents": "node --experimental-strip-types bench/latex-documents.mjs tests/latex/documents/*.tex"
+    "bench:latex:documents": "node --experimental-strip-types bench/latex-documents.mjs tests/latex/documents/*.tex",
+    "bench:latex:papers": "node --experimental-strip-types bench/latex-papers.mjs"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

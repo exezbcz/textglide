@@ -25,6 +25,7 @@ const TEX = {
   cm: ["pdflatex", `\\documentclass[10pt]{article}${geometry}\\usepackage{amsmath,amssymb}`],
   lm: ["pdflatex", `\\documentclass[11pt]{article}${geometry}\\usepackage[T1]{fontenc}\\usepackage{lmodern,amsmath,amssymb}`],
   times: ["pdflatex", `\\documentclass[10pt]{article}${geometry}\\usepackage{amsmath,amssymb}\\usepackage{times}`],
+  mathptmx: ["pdflatex", `\\documentclass[10pt]{article}${geometry}\\usepackage{amsmath,amssymb}\\usepackage{mathptmx}${[10, 7, 5].map((n) => `\\pdfmapline{+rsfs${n} CMSY${n} <cmsy${n}.pfb}`).join("")}`],
   unicode: ["lualatex", `\\documentclass[10pt]{article}${geometry}\\usepackage{amsmath}\\usepackage{unicode-math}\\renewcommand{\\boldsymbol}[1]{\\symbfit{#1}}`],
 };
 
@@ -37,6 +38,8 @@ for (const [name, [engine, preamble]] of Object.entries(TEX)) {
   const pages = cases.map((c) => `${c.tex}\n\\newpage`).join("\n");
   const source = `${preamble}\n\\pagestyle{empty}\\setlength{\\parindent}{0pt}\n\\begin{document}\n${pages}\n\\end{document}\n`;
   fs.writeFileSync(path.join(tmp, `${name}.tex`), source);
+  // mathptmx takes its script letters from a font that a small TeX doesn't have. Those of cmsy stand in
+  if (name === "mathptmx") for (const n of [10, 7, 5]) fs.copyFileSync(execFileSync("kpsewhich", [`cmsy${n}.tfm`], { encoding: "utf8" }).trim(), path.join(tmp, `rsfs${n}.tfm`));
   try {
     execFileSync(engine, ["-interaction=nonstopmode", "-halt-on-error", `${name}.tex`], { cwd: tmp, stdio: "pipe" });
   } catch (error) {
