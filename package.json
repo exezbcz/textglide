@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p demo/tsconfig.json && tsc --noEmit -p tests/e2e/tsconfig.json",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "test:e2e": "playwright test",
+    "check:package": "node scripts/check-package.mjs",
     "generate:samples": "node scripts/generate-samples.mjs",
     "bench:speed": "node bench/speed.mjs",
     "bench:size": "node bench/size.mjs",

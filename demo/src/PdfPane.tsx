@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { CheckCircle, XCircle } from "@phosphor-icons/react";
-import { createPdfSelection, type DocumentSelection, type PdfSelectionController } from "textglide";
-import { latexCopy } from "textglide/latex";
+import { buildPageLayoutFromTextContent, createPdfSelection, type DocumentSelection, type PageTextWriter, type PdfSelectionController } from "textglide";
 import { renderPdfPageToDom, type LoadedPdf } from "./pdfRenderer";
 import { cn, Panel, Shell } from "./ui/tuffui";
 
@@ -11,23 +10,35 @@ export const SIDES = {
 };
 export type Side = keyof typeof SIDES;
 type OnPageReady = (textLayer: HTMLElement, controller: PdfSelectionController | null) => void;
+/** Makes the writer of a pane out of what gives it the pages of its document. */
+export type MakeWriter = (getPage: (page: number) => Promise<unknown> | undefined) => PageTextWriter;
 
 function Page({ pdf, number, scale, controller, onReady }: { pdf: LoadedPdf; number: number; scale: number; controller: PdfSelectionController | null; onReady: OnPageReady }) {
   const page = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const size = pdf.pageSizes[number - 1];
+  const [near, setNear] = useState(false);
+
+  // Only what is on screen or about to be is drawn. All canvases of a long PDF together would fill the memory
+  useEffect(() => {
+    const watch = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { root: page.current!.closest(".pane"), rootMargin: "100% 0px" });
+    watch.observe(page.current!);
+    return () => watch.disconnect();
+  }, []);
 
   useEffect(() => {
+    if (!near) return;
     const pageElement = page.current!;
     const textLayer = text.current!;
+    const paper = canvas.current!;
     let unregister: (() => void) | undefined;
     let left = false;
-    const render = renderPdfPageToDom({ doc: pdf.doc, pageNumber: number, scale, canvas: canvas.current!, textLayer, official: !controller });
+    const render = renderPdfPageToDom({ doc: pdf.doc, pageNumber: number, scale, canvas: paper, textLayer, official: !controller });
     render.done.then(
       ({ items, styles, textDivs }) => {
         if (left) return;
-        unregister = controller?.registerPage({ page: number, pageElement, textLayer, canvas: canvas.current, items, styles, textDivs });
+        unregister = controller?.registerPage({ page: number, pageElement, textLayer, canvas: paper, items, styles, textDivs });
         if (number === 1) requestAnimationFrame(() => !left && onReady(textLayer, controller));
       },
       // Resizing or leaving mid-render cancels it, by us or by PDF.js itself
@@ -39,7 +50,11 @@ function Page({ pdf, number, scale, controller, onReady }: { pdf: LoadedPdf; num
       render.cancel();
       textLayer.replaceChildren();
     };
-  }, [pdf, number, scale, controller, onReady]);
+  }, [near, pdf, number, scale, controller, onReady]);
+
+  useEffect(() => {
+    if (!near) canvas.current!.width = canvas.current!.height = 0;
+  }, [near]);
 
   const style = {
     width: Math.floor(size.width * scale),
@@ -63,6 +78,7 @@ export function PdfPane({
   onScroll,
   onPageReady,
   onSelection,
+  makeWriter,
   className,
 }: {
   side: Side;
@@ -72,6 +88,8 @@ export function PdfPane({
   onPageReady: OnPageReady;
   /** Must stay the same function, since a new one starts the selection over. */
   onSelection?: (selection: DocumentSelection | null) => void;
+  /** Must stay the same function too. */
+  makeWriter?: MakeWriter;
   className?: string;
 }) {
   const [controller, setController] = useState<PdfSelectionController | null>(null);
@@ -100,14 +118,21 @@ export function PdfPane({
     const next = createPdfSelection({
       scroller: scrollerRef.current!,
       onChange: onSelection,
-      textWriter: latexCopy({ getPage: (n) => document.current?.getPage(n) }),
+      textWriter: makeWriter?.((n) => document.current?.getPage(n)),
+      get pageCount() {
+        return document.current?.numPages;
+      },
+      loadPageLayout: async (n) => {
+        const page = await document.current?.getPage(n);
+        return page ? buildPageLayoutFromTextContent(n, await page.getTextContent(), page.getViewport({ scale: 1 })) : null;
+      },
     });
     setController(next);
     return () => {
       next.destroy();
       setController(null);
     };
-  }, [side, scrollerRef, onSelection]);
+  }, [side, scrollerRef, onSelection, makeWriter]);
 
   useEffect(() => controller?.reset(), [pdf, controller]);
 

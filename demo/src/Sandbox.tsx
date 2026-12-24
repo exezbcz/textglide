@@ -28,24 +28,21 @@ export function Sandbox() {
 
   useEffect(() => {
     let stale = false;
-    let loaded: LoadedPdf | undefined;
     touched.current = false;
     setError("");
     const load = typeof source === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${source}`) : source.arrayBuffer().then(loadPdfFromBytes);
     load.then(
       (doc) => {
-        loaded = doc;
         if (stale) return void doc.destroy();
         for (const pane of [left.current, right.current]) pane?.scrollTo(0, 0);
         setPdf({ doc, source });
       },
       () => !stale && setError("That file could not be opened. Is it a PDF without a password?"),
     );
-    return () => {
-      stale = true;
-      void loaded?.destroy();
-    };
+    return () => void (stale = true);
   }, [source]);
+  // The PDF on screen stays open until the next one has replaced it, or for good if that one cannot be opened
+  useEffect(() => () => void pdf?.doc.destroy(), [pdf]);
 
   const shown = pdf && typeof pdf.source === "string" ? SAMPLES[pdf.source].shown : null;
   const onPageReady = useCallback(

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Check, Copy, UploadSimple } from "@phosphor-icons/react";
 import katex from "katex";
 import { extractSliceText, joinMultiPageText, type DocCaret, type DocumentSelection, type PdfSelectionController } from "textglide";
-import { PdfPane } from "./PdfPane";
+import { latexCopy } from "textglide/latex";
+import { PdfPane, type MakeWriter } from "./PdfPane";
 import { loadPdfFromBytes, loadPdfFromUrl, type LoadedPdf } from "./pdfRenderer";
 import { Button, cn, Panel, SegmentedControl, Shell } from "./ui/tuffui";
 
@@ -14,6 +15,10 @@ const EXAMPLES = {
   adam: { label: "Adam", file: "browser-export.pdf", from: "Adam also", before: "The hats" },
 } as const;
 type Example = keyof typeof EXAMPLES;
+
+const makeWriter: MakeWriter = (getPage) => latexCopy({ getPage });
+/** The names of the fonts tell formulas from prose. */
+const FOR_LATEX = { fontExtraProperties: true };
 
 const HOW_TO_COPY = matchMedia("(pointer: coarse)").matches ? "tap Copy" : `press ${/Mac/.test(navigator.platform) ? "⌘C" : "Ctrl+C"}`;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -108,26 +113,22 @@ export function LatexPreview() {
   const file = typeof source === "string" ? EXAMPLES[source].file : source;
   useEffect(() => {
     let stale = false;
-    let loaded: LoadedPdf | undefined;
     window.clearTimeout(waits.current);
     setError("");
     setReady(null);
     setCopy({ latex: "", plain: "" });
-    const load = typeof file === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${file}`) : file.arrayBuffer().then(loadPdfFromBytes);
+    const load = typeof file === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${file}`, FOR_LATEX) : file.arrayBuffer().then((bytes) => loadPdfFromBytes(bytes, FOR_LATEX));
     load.then(
       (doc) => {
-        loaded = doc;
         if (stale) return void doc.destroy();
         scroller.current?.scrollTo(0, 0);
         setPdf(doc);
       },
       () => !stale && setError("That file could not be opened. Is it a PDF without a password?"),
     );
-    return () => {
-      stale = true;
-      void loaded?.destroy();
-    };
+    return () => void (stale = true);
   }, [file]);
+  useEffect(() => () => void pdf?.destroy(), [pdf]);
 
   const onPageReady = useCallback(
     (_: HTMLElement, from: PdfSelectionController | null) => {
@@ -206,7 +207,7 @@ export function LatexPreview() {
 
       <main className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
         <div className="flex min-h-0 max-md:h-[min(560px,125vw)]" onPointerDownCapture={() => stop.current()}>
-          <PdfPane side="textglide" pdf={pdf} scrollerRef={scroller} onScroll={() => {}} onPageReady={onPageReady} onSelection={onSelection} />
+          <PdfPane side="textglide" pdf={pdf} scrollerRef={scroller} onScroll={() => {}} onPageReady={onPageReady} onSelection={onSelection} makeWriter={makeWriter} />
         </div>
         <div className="flex min-h-0 min-w-0 flex-col gap-3">
           <Card

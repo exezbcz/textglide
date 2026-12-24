@@ -1,6 +1,6 @@
 # textglide
 
-**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 31 KB, no dependencies.
+**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 32 KB, no dependencies.
 
 [![The same drag over the same page. PDF.js on the left paints overlapping boxes, textglide on the right paints one shape.](https://raw.githubusercontent.com/exezbcz/textglide/main/.github/compare.webp)](https://ondrejpulc.com/textglide)
 
@@ -77,7 +77,7 @@ Everything runs in the browser. There are pictures of each step [on the site](ht
 
 ## What it costs
 
-textglide adds 31 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
+textglide adds 32 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
 
 On a page with 3,000 words, a drag takes **67% less work** than with PDF.js alone. On short pages it is about the same. Main-thread work per mouse move while selecting, in milliseconds:
 
@@ -107,8 +107,10 @@ Off unless you ask for it. Selecting a fraction and copying it then gives `\frac
 ```js
 import { latexCopy } from "textglide/latex";
 
-const pdf = await pdfjsLib.getDocument({ url, fontExtraProperties: true }).promise; // the option is needed
-attachTextglide(viewer, { textWriter: latexCopy({ getPage: (n) => pdf.getPage(n) }) });
+// Once per viewer
+attachTextglide(viewer, { textWriter: latexCopy({ getPage: (n) => viewer.pdfDocument?.getPage(n) }) });
+// For every document. Without fontExtraProperties, formulas copy as characters
+viewer.setDocument(await pdfjsLib.getDocument({ url, fontExtraProperties: true }).promise);
 ```
 
 - It uses the MathML in the PDF where there is some, and otherwise works the formula out from where its letters and lines stand. There is no model and nothing to download.
