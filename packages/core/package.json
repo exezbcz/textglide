@@ -28,6 +28,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./latex": {
+      "types": "./dist/latex/index.d.ts",
+      "default": "./dist/latex/index.js"
+    },
     "./styles.css": "./src/styles.css"
   },
   "files": [

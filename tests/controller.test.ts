@@ -947,3 +947,56 @@ test("reset forgets the old document, and its late page loads never reach the ne
   assert.doesNotMatch(text, /old page/);
   h.destroy();
 });
+
+// --- Text written by someone else, such as textglide/latex ---
+
+test("a text writer sees every selected page early, and its text is what gets copied", () => {
+  const prepared: number[][] = [];
+  const answers = new Map<number, string | null | undefined>();
+  let resets = 0;
+  const h = createHarness({
+    textWriter: {
+      prepare: async (layouts) => void prepared.push(layouts.map((l) => l.page)),
+      write: (layout, range) => (assert.equal(range.startRun, 0), answers.get(layout.page)),
+      reset: () => void resets++,
+    },
+  });
+  const p = h.addPage(1, body("a", 1));
+  h.addPage(2, body("b", 1));
+  const copy = () => {
+    let text = "";
+    h.dispatch(p.textLayer, "copy", { clipboardData: { setData: (_: string, v: string) => (text = v) } });
+    return text;
+  };
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(2, "b body text line number 0", 6));
+  assert.deepEqual(prepared.at(-1), [1, 2], "asked for as soon as they are selected");
+
+  const plain = "a body text line number 0 b body";
+  assert.equal(copy(), plain, "not ready yet");
+  answers.set(1, "$a$").set(2, null);
+  assert.equal(copy(), "$a$ b body", "ready now, although the same selection was copied before");
+  assert.equal(h.selection.getSelection()!.rawText.includes("$"), false);
+  answers.set(1, "something else");
+  assert.equal(copy(), "$a$ b body", "a finished text is written once");
+
+  h.selection.reset();
+  assert.equal(resets, 1);
+  h.destroy();
+});
+
+test("a text writer that throws or rejects never breaks a copy", async () => {
+  const h = createHarness({
+    textWriter: {
+      prepare: () => Promise.reject(new Error("broken")),
+      write: () => {
+        throw new Error("broken");
+      },
+      reset: () => {},
+    },
+  });
+  h.addPage(1, body("a", 1));
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  assert.equal(h.selection.getSelection()!.text, "a body");
+  await settle();
+  h.destroy();
+});

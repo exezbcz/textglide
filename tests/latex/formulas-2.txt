@@ -1,0 +1,172 @@
+# Formulas written by somebody who had not seen the reader. bench/README.md has the first run on them; the
+# reader was improved with them afterwards, so they no longer show how it does on new ones.
+# probability
+i	\mathbb{P}(A \cap B) = \mathbb{P}(A)\,\mathbb{P}(B)
+i	X \sim \mathcal{N}(\mu, \sigma^2)
+i	\operatorname{Var}(X) = \mathbb{E}[X^2] - (\mathbb{E}[X])^2
+i	\mathbb{P}(A \mid B)
+i	\Omega
+i	(X_n)_{n \geq 1}
+i	F_X(x) = \mathbb{P}(X \leq x)
+i	\varphi_X(t) = \mathbb{E}\bigl[e^{itX}\bigr]
+i	X_n \xrightarrow{\mathbb{P}} X
+i	\lambda > 0
+i	\binom{n}{k} p^k (1-p)^{n-k}
+i	X_n \overset{\text{a.s.}}{\longrightarrow} X
+i	\mathbb{P}(N_t = k) = e^{-\lambda t} \frac{(\lambda t)^k}{k!}
+d	\mathbb{P}(A_i \mid B) = \frac{\mathbb{P}(B \mid A_i)\,\mathbb{P}(A_i)}{\sum_{j=1}^{n} \mathbb{P}(B \mid A_j)\,\mathbb{P}(A_j)}
+d	f_X(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left( -\frac{(x - \mu)^2}{2\sigma^2} \right), \qquad x \in \mathbb{R}
+d	\mathbb{P}\left( \left| \frac{S_n}{n} - \mu \right| \geq \varepsilon \right) \leq \frac{\sigma^2}{n \varepsilon^2}
+d	\frac{S_n - n\mu}{\sigma\sqrt{n}} \xrightarrow{\;d\;} \mathcal{N}(0, 1) \quad \text{as } n \to \infty
+d	\mathbb{E}[X] = \sum_{k=0}^{\infty} \mathbb{P}(X > k) \quad \text{for } X \text{ with values in } \mathbb{N}_0
+d	p_{ij}^{(m+n)} = \sum_{k \in S} p_{ik}^{(m)} \, p_{kj}^{(n)}
+d	f_{X \mid Y}(x \mid y) = \begin{cases} \dfrac{f_{X,Y}(x, y)}{f_Y(y)} & \text{if } f_Y(y) > 0, \\ 0 & \text{otherwise.} \end{cases}
+# measure
+i	(\Omega, \mathcal{F}, \mathbb{P})
+i	\mu(\varnothing) = 0
+i	f \in L^p(\mu)
+i	\nu \ll \mu
+i	A_n \uparrow A
+i	\mathbf{1}_A(\omega)
+i	\mathfrak{B}(\mathbb{R}^d)
+i	\sigma(X) = \{ X^{-1}(B) : B \in \mathfrak{B}(\mathbb{R}) \}
+d	\mu\left( \bigcup_{n=1}^{\infty} A_n \right) = \sum_{n=1}^{\infty} \mu(A_n)
+d	\int_{\Omega} f \, \mathrm{d}\mu = \sup \left\{ \int_{\Omega} s \, \mathrm{d}\mu : 0 \leq s \leq f, \ s \text{ simple} \right\}
+d	\nu(A) = \int_A g \, \mathrm{d}\mu \quad \text{for all } A \in \mathcal{F} \quad \Longleftrightarrow \quad \frac{\mathrm{d}\nu}{\mathrm{d}\mu} = g \ \ \mu\text{-a.e.}
+d	\|fg\|_1 \leq \|f\|_p \, \|g\|_q, \qquad \frac{1}{p} + \frac{1}{q} = 1
+d	\|f\|_{\infty} = \operatorname*{ess\,sup}_{x \in X} |f(x)| = \inf\bigl\{ c \geq 0 : \mu(\{ |f| > c \}) = 0 \bigr\}
+d	\int_{X \times Y} f \, \mathrm{d}(\mu \otimes \nu) = \int_X \left( \int_Y f(x, y) \, \nu(\mathrm{d}y) \right) \mu(\mathrm{d}x)
+# stochastic
+i	(W_t)_{t \geq 0}
+i	\mathrm{d}X_t = \mu(X_t)\,\mathrm{d}t + \sigma(X_t)\,\mathrm{d}W_t
+i	\langle W \rangle_t = t
+i	\mathbb{E}[W_s W_t] = s \wedge t
+i	\mathcal{F}_t
+i	\tau = \inf\{ t \geq 0 : X_t \notin D \}
+i	W_t - W_s \sim \mathcal{N}(0, t - s)
+i	\mathbb{E}[M_t \mid \mathcal{F}_s] = M_s
+i	\tilde{W}_t = W_t + \int_0^t \theta_s \, \mathrm{d}s
+i	t \in [0, T]
+i	\int_0^t H_s \, \mathrm{d}W_s
+d	\mathrm{d}f(t, X_t) = \frac{\partial f}{\partial t} \, \mathrm{d}t + \frac{\partial f}{\partial x} \, \mathrm{d}X_t + \frac{1}{2} \frac{\partial^2 f}{\partial x^2} \, \mathrm{d}\langle X \rangle_t
+d	\mathbb{E}\left[ \left( \int_0^T H_s \, \mathrm{d}W_s \right)^{2} \right] = \mathbb{E}\left[ \int_0^T H_s^2 \, \mathrm{d}s \right]
+d	\frac{\mathrm{d}\mathbb{Q}}{\mathrm{d}\mathbb{P}} \bigg|_{\mathcal{F}_T} = \exp\left( -\int_0^T \theta_s \, \mathrm{d}W_s - \frac{1}{2} \int_0^T \theta_s^2 \, \mathrm{d}s \right)
+d	\sum_{i=1}^{n} \left( W_{t_i} - W_{t_{i-1}} \right)^2 \longrightarrow T \quad \text{in } L^2 \text{ as } \max_{i} |t_i - t_{i-1}| \to 0
+d	X_t = X_0 e^{-\kappa t} + \theta \left( 1 - e^{-\kappa t} \right) + \sigma \int_0^t e^{-\kappa (t - s)} \, \mathrm{d}W_s
+d	\begin{aligned} \mathrm{d}(X_t Y_t) &= X_t \, \mathrm{d}Y_t + Y_t \, \mathrm{d}X_t + \mathrm{d}\langle X, Y \rangle_t \\ &= \left( X_t b_t + Y_t a_t + \sigma_t \eta_t \right) \mathrm{d}t + \left( X_t \eta_t + Y_t \sigma_t \right) \mathrm{d}W_t \end{aligned}
+d	\mathbb{E}\Bigl[ \sup_{0 \leq s \leq t} |M_s|^p \Bigr] \leq \left( \frac{p}{p - 1} \right)^{p} \mathbb{E}\bigl[ |M_t|^p \bigr], \qquad p > 1
+d	u(t, x) = \mathbb{E}\left[ e^{-\int_t^T r(s, X_s) \, \mathrm{d}s} \, g(X_T) \,\middle|\, X_t = x \right]
+d	\begin{split} \int_0^T W_t \, \mathrm{d}W_t &= \lim_{n \to \infty} \sum_{i=0}^{n-1} W_{t_i} \left( W_{t_{i+1}} - W_{t_i} \right) \\ &= \frac{1}{2} W_T^2 - \frac{1}{2} T \end{split}
+# finance
+i	C(t, S_t)
+i	d_2 = d_1 - \sigma\sqrt{T - t}
+i	(S_T - K)^+
+i	\Delta = \partial C / \partial S
+i	\Pi_t = V_t - \Delta_t S_t
+i	\mathbb{E}[R_i] - r_f = \beta_i \left( \mathbb{E}[R_m] - r_f \right)
+i	C_t - P_t = S_t - K e^{-r(T - t)}
+d	\frac{\partial V}{\partial t} + \frac{1}{2} \sigma^2 S^2 \frac{\partial^2 V}{\partial S^2} + r S \frac{\partial V}{\partial S} - r V = 0
+d	C(t, S) = S \, \Phi(d_1) - K e^{-r(T - t)} \Phi(d_2), \qquad d_{1,2} = \frac{\ln(S/K) + \left( r \pm \frac{1}{2} \sigma^2 \right)(T - t)}{\sigma \sqrt{T - t}}
+d	S_t = S_0 \exp\left( \left( \mu - \frac{\sigma^2}{2} \right) t + \sigma W_t \right)
+d	q = \frac{e^{r \Delta t} - d}{u - d}, \qquad u = e^{\sigma \sqrt{\Delta t}}, \quad d = \frac{1}{u}
+d	\sigma_p^2 = \mathbf{w}^{\top} \Sigma \, \mathbf{w} = \sum_{i=1}^{n} \sum_{j=1}^{n} w_i w_j \sigma_{ij}
+# statistics
+i	\bar{X}_n = \frac{1}{n} \sum_{i=1}^{n} X_i
+i	\hat{\theta}_n
+i	H_0 \colon \mu = \mu_0
+i	\alpha = 0.05
+i	\hat{\boldsymbol{\beta}} = (X^{\top} X)^{-1} X^{\top} \mathbf{y}
+i	\chi^2_{k}
+i	\sqrt{n}\,(\hat{\theta}_n - \theta) \xrightarrow{d} \mathcal{N}\bigl(0, I(\theta)^{-1}\bigr)
+i	L(\theta) = \prod_{i=1}^{n} f(x_i; \theta)
+i	\widehat{\operatorname{Var}}(X)
+i	p < 0.01
+i	T = (\bar{X} - \mu_0) / (S / \sqrt{n})
+d	S^2 = \frac{1}{n - 1} \sum_{i=1}^{n} \left( X_i - \bar{X} \right)^2
+d	\hat{\theta}_{\mathrm{MLE}} = \operatorname*{arg\,max}_{\theta \in \Theta} \sum_{i=1}^{n} \log f(x_i; \theta)
+d	I(\theta) = \mathbb{E}_{\theta}\left[ \left( \frac{\partial}{\partial \theta} \log f(X; \theta) \right)^{2} \right] = -\mathbb{E}_{\theta}\left[ \frac{\partial^2}{\partial \theta^2} \log f(X; \theta) \right]
+d	\operatorname{Var}_{\theta}(T) \geq \frac{\bigl( \psi'(\theta) \bigr)^2}{n \, I(\theta)}
+d	\left[ \bar{X}_n - z_{1-\alpha/2} \frac{\sigma}{\sqrt{n}}, \ \bar{X}_n + z_{1-\alpha/2} \frac{\sigma}{\sqrt{n}} \right]
+d	\operatorname{MSE}(\hat{\theta}) = \mathbb{E}\bigl[ (\hat{\theta} - \theta)^2 \bigr] = \operatorname{Var}(\hat{\theta}) + \bigl( \mathbb{E}[\hat{\theta}] - \theta \bigr)^2
+d	\Lambda(\mathbf{x}) = \frac{\sup_{\theta \in \Theta_0} L(\theta; \mathbf{x})}{\sup_{\theta \in \Theta} L(\theta; \mathbf{x})}, \qquad -2 \log \Lambda \xrightarrow{d} \chi^2_{r}
+# linalg
+i	A \in \mathbb{R}^{m \times n}
+i	\det(A) \neq 0
+i	A^{\top} = A
+i	\lambda_1 \geq \lambda_2 \geq \cdots \geq \lambda_n
+i	\langle \mathbf{u}, \mathbf{v} \rangle = \mathbf{u}^{\top} \mathbf{v}
+i	\operatorname{rank}(A) = r
+i	\vec{v} \perp \vec{w}
+i	\kappa(A) = \|A\| \, \|A^{-1}\|
+i	\ker A = \{ \mathbf{x} \in \mathbb{R}^n : A\mathbf{x} = \mathbf{0} \}
+d	A = U \Sigma V^{\top} = \sum_{i=1}^{r} \sigma_i \, \mathbf{u}_i \mathbf{v}_i^{\top}
+d	A = \begin{pmatrix} a_{11} & a_{12} & \cdots & a_{1n} \\ a_{21} & a_{22} & \cdots & a_{2n} \\ \vdots & \vdots & \ddots & \vdots \\ a_{m1} & a_{m2} & \cdots & a_{mn} \end{pmatrix}
+d	\det \begin{pmatrix} a & b \\ c & d \end{pmatrix} = \begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc
+d	\det \begin{pmatrix} 1 & x_0 & x_0^2 & \cdots & x_0^n \\ 1 & x_1 & x_1^2 & \cdots & x_1^n \\ \vdots & \vdots & \vdots & \ddots & \vdots \\ 1 & x_n & x_n^2 & \cdots & x_n^n \end{pmatrix} = \prod_{0 \leq i < j \leq n} (x_j - x_i)
+d	\lambda_{\max}(A) = \max_{\mathbf{x} \neq \mathbf{0}} \frac{\mathbf{x}^{\top} A \mathbf{x}}{\mathbf{x}^{\top} \mathbf{x}}
+d	\mathbf{q}_k = \frac{\mathbf{a}_k - \sum_{j=1}^{k-1} \langle \mathbf{a}_k, \mathbf{q}_j \rangle \, \mathbf{q}_j}{\left\| \mathbf{a}_k - \sum_{j=1}^{k-1} \langle \mathbf{a}_k, \mathbf{q}_j \rangle \, \mathbf{q}_j \right\|}
+d	\begin{bmatrix} 4 & -1 & 0 \\ -1 & 4 & -1 \\ 0 & -1 & 4 \end{bmatrix} \begin{bmatrix} x_1 \\ x_2 \\ x_3 \end{bmatrix} = \begin{bmatrix} 2 \\ 6 \\ 2 \end{bmatrix}
+d	\|A\|_F = \sqrt{\sum_{i=1}^{m} \sum_{j=1}^{n} |a_{ij}|^2} = \sqrt{\operatorname{tr}(A^{*} A)}
+d	p_A(\lambda) = \det(\lambda I - A) = \lambda^n - \operatorname{tr}(A) \, \lambda^{n-1} + \cdots + (-1)^n \det A
+# analysis
+i	\varepsilon > 0
+i	f \colon [a, b] \to \mathbb{R}
+i	|x - y| < \delta
+i	\lfloor x \rfloor
+i	f \in C^{2}([a, b])
+i	\lim_{x \to 0} \frac{\sin x}{x} = 1
+i	\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}
+i	f_n \rightrightarrows f
+i	\overline{A} = A \cup A'
+i	x \mapsto e^{-x^2}
+i	\left. \frac{\mathrm{d}}{\mathrm{d}x} \ln x \right|_{x=1} = 1
+d	f(x) = \sum_{k=0}^{n} \frac{f^{(k)}(x_0)}{k!} (x - x_0)^k + \frac{f^{(n+1)}(\xi)}{(n+1)!} (x - x_0)^{n+1}
+d	\forall \varepsilon > 0 \ \exists \delta > 0 \ \forall x \in D \colon \quad |x - x_0| < \delta \implies |f(x) - f(x_0)| < \varepsilon
+d	\limsup_{n \to \infty} a_n = \inf_{n \geq 1} \sup_{k \geq n} a_k
+d	\left| \sum_{k=1}^{n} a_k b_k \right|^2 \leq \left( \sum_{k=1}^{n} |a_k|^2 \right) \left( \sum_{k=1}^{n} |b_k|^2 \right)
+d	n! \sim \sqrt{2 \pi n} \left( \frac{n}{e} \right)^{n}
+d	\sqrt{2} = 1 + \cfrac{1}{2 + \cfrac{1}{2 + \cfrac{1}{2 + \cdots}}}
+d	\frac{1}{R} = \limsup_{n \to \infty} \sqrt[n]{|a_n|}
+# numerics
+i	h = (b - a)/n
+i	x_{k+1} = x_k - \frac{f(x_k)}{f'(x_k)}
+i	\mathcal{O}(h^4)
+i	|e_{k+1}| \leq C \, |e_k|^2
+i	x_0 < x_1 < \cdots < x_n
+i	\operatorname{fl}(x) = x(1 + \delta)
+i	|\delta| \leq \varepsilon_{\mathrm{mach}}
+i	\ell_i(x_j) = \delta_{ij}
+i	y'' = f(x, y, y')
+i	\lceil n/2 \rceil
+i	\dot{\mathbf{x}}(t) = A \mathbf{x}(t)
+d	p_n(x) = \sum_{i=0}^{n} y_i \, \ell_i(x), \qquad \ell_i(x) = \prod_{\substack{j = 0 \\ j \neq i}}^{n} \frac{x - x_j}{x_i - x_j}
+d	f(x) - p_n(x) = \frac{f^{(n+1)}(\xi_x)}{(n+1)!} \prod_{i=0}^{n} (x - x_i)
+d	\int_a^b f(x) \, \mathrm{d}x \approx \frac{h}{3} \left[ f(x_0) + 4 \sum_{i=1}^{n/2} f(x_{2i-1}) + 2 \sum_{i=1}^{n/2 - 1} f(x_{2i}) + f(x_n) \right]
+d	\left| \int_a^b f(x) \, \mathrm{d}x - T_h(f) \right| \leq \frac{(b - a) h^2}{12} \max_{x \in [a, b]} |f''(x)|
+d	\begin{aligned} k_1 &= f(t_n, y_n), \\ k_2 &= f\left( t_n + \tfrac{h}{2}, \, y_n + \tfrac{h}{2} k_1 \right), \\ k_3 &= f\left( t_n + \tfrac{h}{2}, \, y_n + \tfrac{h}{2} k_2 \right), \\ k_4 &= f(t_n + h, \, y_n + h k_3), \\ y_{n+1} &= y_n + \frac{h}{6} \left( k_1 + 2 k_2 + 2 k_3 + k_4 \right). \end{aligned}
+d	s(x) = \begin{cases} s_0(x), & x \in [x_0, x_1], \\ s_1(x), & x \in [x_1, x_2], \\ \quad \vdots \\ s_{n-1}(x), & x \in [x_{n-1}, x_n], \end{cases} \qquad s_i \in \mathcal{P}_3, \quad s \in C^2[x_0, x_n]
+d	\int_{-1}^{1} f(x) \, \mathrm{d}x \approx \sum_{i=1}^{n} w_i f(x_i), \qquad w_i = \frac{2}{\left( 1 - x_i^2 \right) \left[ P_n'(x_i) \right]^2}
+d	h_{i-1} M_{i-1} + 2 (h_{i-1} + h_i) M_i + h_i M_{i+1} = 6 \left( \frac{y_{i+1} - y_i}{h_i} - \frac{y_i - y_{i-1}}{h_{i-1}} \right)
+d	\begin{array}{c|cccc} 0 & & & & \\ \frac{1}{2} & \frac{1}{2} & & & \\ \frac{1}{2} & 0 & \frac{1}{2} & & \\ 1 & 0 & 0 & 1 & \\ \hline & \frac{1}{6} & \frac{1}{3} & \frac{1}{3} & \frac{1}{6} \end{array}
+# optimisation
+i	\nabla f(x^\ast) = \mathbf{0}
+i	\nabla^2 f(x) \succeq 0
+i	x_{k+1} = x_k - \eta \nabla f(x_k)
+i	\lambda_i \geq 0
+i	f(\theta x + (1 - \theta) y) \leq \theta f(x) + (1 - \theta) f(y)
+d	\begin{aligned} \min_{x \in \mathbb{R}^n} \quad & f(x) \\ \text{s.t.} \quad & g_i(x) \leq 0, \quad i = 1, \ldots, m, \\ & h_j(x) = 0, \quad j = 1, \ldots, p. \end{aligned}
+d	\mathcal{L}(x, \lambda, \nu) = f(x) + \sum_{i=1}^{m} \lambda_i g_i(x) + \sum_{j=1}^{p} \nu_j h_j(x)
+d	\begin{aligned} \nabla f(x^\star) + \sum_{i=1}^{m} \lambda_i^\star \nabla g_i(x^\star) &= 0, \\ \lambda_i^\star g_i(x^\star) &= 0, \quad \lambda_i^\star \geq 0, \quad i = 1, \ldots, m. \end{aligned}
+d	f(x_k) - f(x^\star) \leq \frac{L \, \|x_0 - x^\star\|_2^2}{2k}
+d	\operatorname{prox}_{\lambda g}(v) = \operatorname*{arg\,min}_{x} \left( g(x) + \frac{1}{2\lambda} \|x - v\|_2^2 \right)
+# ml
+i	\mathcal{D} = \{ (\mathbf{x}_i, y_i) \}_{i=1}^{N}
+i	\sigma(z) = 1/(1 + e^{-z})
+i	\boldsymbol{\theta} \in \mathbb{R}^d
+i	\operatorname{softmax}(\mathbf{z})_k = e^{z_k} / \sum_{j=1}^{K} e^{z_j}
+d	\mathcal{L}(\boldsymbol{\theta}) = -\frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} y_{ik} \log \hat{p}_{ik}(\boldsymbol{\theta}) + \lambda \|\boldsymbol{\theta}\|_2^2
+d	\operatorname{Attention}(Q, K, V) = \operatorname{softmax}\left( \frac{Q K^{\top}}{\sqrt{d_k}} \right) V
+d	\min_{\boldsymbol{\mu}_1, \ldots, \boldsymbol{\mu}_K} \sum_{k=1}^{K} \sum_{i \in C_k} \left\| \mathbf{x}_i - \boldsymbol{\mu}_k \right\|^2
+d	\begin{aligned} m_t &= \beta_1 m_{t-1} + (1 - \beta_1) g_t, \\ v_t &= \beta_2 v_{t-1} + (1 - \beta_2) g_t^2, \\ \hat{m}_t &= \frac{m_t}{1 - \beta_1^t}, \quad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \\ \theta_t &= \theta_{t-1} - \alpha \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}. \end{aligned}
+d	\log p_{\theta}(\mathbf{x}) \geq \mathbb{E}_{q_{\phi}(\mathbf{z} \mid \mathbf{x})}\left[ \log p_{\theta}(\mathbf{x} \mid \mathbf{z}) \right] - \mathrm{KL}\left( q_{\phi}(\mathbf{z} \mid \mathbf{x}) \,\|\, p(\mathbf{z}) \right)
+d	\mathbb{E}\bigl[ (y - \hat{f}(x))^2 \bigr] = \underbrace{\bigl( \mathbb{E}[\hat{f}(x)] - f(x) \bigr)^2}_{\text{bias}^2} + \underbrace{\mathbb{E}\bigl[ (\hat{f}(x) - \mathbb{E}[\hat{f}(x)])^2 \bigr]}_{\text{variance}} + \sigma^2

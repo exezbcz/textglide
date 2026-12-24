@@ -16,9 +16,9 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 81.1 KB | 30.8 KB |
+| textglide (attachTextglide) | 81.5 KB | 31.0 KB |
 | textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 83.0 KB | 31.5 KB |
+| **textglide in total** | 83.4 KB | 31.7 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -26,6 +26,8 @@ Both scripts write their results into the tables below.
 <!-- size:end -->
 
 KB is 1,000 bytes.
+
+The option that copies [formulas as LaTeX](#formulas) is not in this table, because nobody gets it without importing `textglide/latex`. It adds about 32 KB gzipped.
 
 ## Speed
 
@@ -76,3 +78,40 @@ And the work done once per page. textglide reads a page after PDF.js has drawn i
 - GPU and compositor time are not counted.
 
 The raw numbers are in [speed.json](speed.json).
+
+## Formulas
+
+How often does `textglide/latex` give back the formula that was printed? Two formulas count as the same when KaTeX builds the same thing from them, so `\dfrac` or an extra thin space makes no difference. There are three results:
+
+- **Correct.**
+- **Characters.** The formula was not fully understood, and at least a part of it copies as plain text, as without the option.
+- **Wrong.** LaTeX that says something else than the page. This one has to stay near zero.
+
+```bash
+npm run bench:latex                    # the formulas, one per page
+npm run bench:latex -- --show wrong    # with every copy that is wrong
+npm run bench:latex:documents
+```
+
+**On formulas it had never seen.** 160 formulas and 4 documents were written by somebody who had not seen the reader, and measured once before anything was changed. This is the number to go by:
+
+| Never seen before | Formulas | Correct | Characters | Wrong |
+| --- | --: | --: | --: | --: |
+| One per page, set five ways | 800 | 776 (97.0%) | 17 (2.1%) | 7 (0.9%) |
+| In 4 documents, 13 pages | 449 | 407 (90.6%) | 39 (8.7%) | 3 (0.7%) |
+| The first 800, without the option | 800 | 0 | 800 | 0 |
+
+In the documents, 2 rows of tables also came out as formulas. Most of the "characters" there are a lone number or symbol, brackets left outside the `$`, or a formula that came out in two pieces.
+
+An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong.
+
+**On the formulas in this repo.** The reader has been improved with these, so they only show that nothing got worse: 2,834 of 2,855 correct (99.3%), 21 as characters, 0 wrong. In the 7 documents 664 of 691 are correct, 27 are characters and 0 are wrong.
+
+The five ways are pdfLaTeX with Computer Modern, Latin Modern and Times, LuaLaTeX with Latin Modern Math, and KaTeX printed by Chrome.
+
+**Time.** Reading a page takes about 8 ms, once, when a selection first reaches it, and 22 ms at most. Writing the text of a full page takes about 0.5 ms. Measured on 11 pages in Chromium and WebKit on an Apple M3 Pro.
+
+### What it doesn't tell you
+
+- Everything here was set by TeX or KaTeX. Word, InDesign and scanned books were not measured.
+- The PDFs were made for this test. Published papers use more fonts and more unusual layouts.

@@ -332,7 +332,7 @@ export function joinMultiPageText(pageTexts: readonly string[], dehyphenate = tr
     }
     if (dehyphenate && endsWithLowerHyphen(result) && startsWithLower(piece)) {
       result = result.slice(0, -1) + piece;
-    } else if (endsWithSentencePunct(result)) {
+    } else if (endsWithSentencePunct(result) || result.endsWith("$$") || piece.startsWith("$$")) {
       result += "\n\n" + piece;
     } else {
       result += " " + piece;

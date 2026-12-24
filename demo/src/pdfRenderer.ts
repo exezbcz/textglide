@@ -27,7 +27,8 @@ export async function loadPdfFromUrl(url: string): Promise<LoadedPdf> {
 }
 
 export async function loadPdfFromBytes(bytes: ArrayBuffer): Promise<LoadedPdf> {
-  const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)) });
+  // The names of the fonts tell formulas from prose
+  const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)), fontExtraProperties: true });
   const doc = await task.promise;
   const pageSizes: Array<{ width: number; height: number }> = [];
   for (let i = 1; i <= doc.numPages; i++) {

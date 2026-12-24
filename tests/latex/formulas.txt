@@ -1,0 +1,268 @@
+# One case per line: "i" inline formula, "d" display formula, "p" a whole paragraph with its own $...$.
+# A line starting with "#" names the group. Sources are original, written for textglide.
+# scripts
+i	x^2
+i	a_i
+i	x_i^2
+i	x_{i+1}
+i	a_{ij}
+i	x^{n+1}_{k-1}
+i	e^{x^2}
+i	x_{n_k}
+i	2^{2^n}
+i	x_{a^b}^{c_d}
+i	A_{i_1 i_2}
+i	e^{-\lambda t}
+i	(a+b)^2
+i	f'(x)
+i	f''(x_0)
+i	y'_n
+i	S_{i-1}'(x_i)
+i	f^{(k)}(x)
+i	{}_2F_1
+i	x^{\top} A x
+i	L^2(\Omega)
+i	\sigma_{X}^{2}
+d	e^{-\frac{x^2}{2}}
+d	a_{n_{k+1}}^{(m)}
+d	p(x_1,\dots,x_n)=\prod_{i=1}^{n}p(x_i)
+# plain rows
+i	n = 5
+i	x \in A
+i	x, y
+i	(x, y)
+i	[0, 1]
+i	f(x) = 3x + 1
+i	a \le b < c
+i	x \ge 0
+i	x \neq y
+i	x \notin A
+i	A \subseteq B
+i	3 \times 4
+i	a \cdot b
+i	\{1, 2, 3\}
+i	i = 1, \dots, n
+i	a_1 + \cdots + a_n
+i	f\colon A \to B
+i	x \mapsto x^2
+i	p \approx 0.05
+i	x \pm y
+i	A \cup B \cap C
+i	A \setminus B
+i	|x|
+i	\|x\|
+i	\|x\|_2^2
+i	|x - y| < \varepsilon
+i	P(A \mid B)
+i	a \equiv b
+i	X \sim N(0, 1)
+i	\forall x \exists y
+i	A \Rightarrow B
+i	A \iff B
+i	-x
+i	a/b
+i	n!
+i	x := 3
+i	\neg p \lor q \land r
+i	u \perp v
+i	x \ll y
+i	\langle u, v \rangle
+i	\lfloor x \rfloor
+i	\lceil x/2 \rceil
+d	x \longrightarrow y
+d	A \Longrightarrow B
+d	f : \mathbb{R}^n \to \mathbb{R},\quad x \mapsto \|x\|
+d	E = mc^2
+d	a^2 + b^2 = c^2.
+d	x_1 + x_2 + \cdots + x_n = 0,
+# greek
+i	\alpha
+i	\alpha + \beta
+i	\mu, \sigma^2
+i	\theta_0 \in \Theta
+i	\Delta t
+i	\lambda \phi \psi \omega
+i	\varphi(\xi) \chi
+i	\Gamma(z)
+i	\varepsilon > 0
+i	\epsilon_t
+i	\rho_{XY}
+i	\pi r^2
+i	\partial_t u
+i	\nabla f
+i	\ell(\theta)
+i	\Phi(d_1) - \Phi(d_2)
+i	\eta \zeta \iota \kappa \nu \tau \upsilon \gamma \delta
+i	\Lambda \Xi \Pi \Sigma \Upsilon \Psi \Omega
+i	\infty
+i	\hbar
+# fonts
+i	\mathbb{R}
+i	\mathbb{R}^n
+i	\mathbb{E}[X]
+i	\mathcal{F}_t
+i	\mathcal{N}(\mu, \Sigma)
+i	\mathcal{O}(n)
+i	\mathbf{x}
+i	\mathbf{A}\mathbf{x} = \mathbf{b}
+i	\boldsymbol{\theta}
+i	\boldsymbol{\mu}^{\top}\mathbf{x}
+i	\mathfrak{g}
+i	\mathrm{d}x
+i	\mathrm{Var}(X)
+i	\operatorname{tr}(A)
+i	\mathsf{T}
+i	\log n
+i	\sin^2 x + \cos^2 x = 1
+i	\exp(-x)
+i	\det(A)
+i	\ln x
+i	\max(a, b)
+i	\min\{t, T\}
+i	\arg\max_\theta L(\theta)
+d	\mathrm{softmax}(z)_i
+d	\operatorname{rank}(A) + \dim\ker A = n
+d	\mathbb{P}(X \le x)
+# fractions
+i	\frac{a}{b}
+i	\frac{1}{2}
+i	\frac{x+1}{y-1}
+i	\frac{1}{n}\sum_{i=1}^n x_i
+i	x^{\frac{1}{2}}
+i	\frac{\partial f}{\partial x}
+i	\frac{\sigma}{\sqrt{n}}
+d	\frac{x}{y}
+d	\frac{a+b}{c+d}
+d	\frac{1}{1+\frac{1}{x}}
+d	\frac{\frac{a}{b}}{\frac{c}{d}}
+d	x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+d	\frac{\partial^2 u}{\partial x^2} + \frac{\partial^2 u}{\partial y^2} = 0
+d	\frac{f(x+h) - f(x)}{h}
+d	\frac{d}{dx}\left(\frac{u}{v}\right) = \frac{u'v - uv'}{v^2}
+d	a_{ij} = \frac{\exp(s_{ij})}{\sum_{k=1}^{n}\exp(s_{ik})}
+d	\frac{1}{\sigma\sqrt{2\pi}} e^{-\frac{(x-\mu)^2}{2\sigma^2}}
+d	\binom{n}{k} = \frac{n!}{k!(n-k)!}
+d	\frac{a}{b} \cdot \frac{c}{d} = \frac{ac}{bd}
+d	1 + \cfrac{1}{2 + \cfrac{1}{3}}
+d	\frac{\sum_{i} x_i y_i}{\sum_{i} x_i^2}
+d	\tfrac{1}{2} x^{\top} Q x
+# roots
+i	\sqrt{x}
+i	\sqrt{d_k}
+i	\sqrt{x^2 + y^2}
+i	\sqrt[3]{x}
+i	1/\sqrt{2}
+d	\sqrt{\frac{a}{b}}
+d	\sqrt{1 + \sqrt{1 + x}}
+d	\sqrt[n]{a_1 a_2 \cdots a_n}
+d	\frac{\sqrt{x}}{2}
+d	\sqrt{\sum_{i=1}^{n} (x_i - \bar{x})^2}
+# sums and integrals
+i	\sum_{i=1}^n a_i
+i	\int_0^1 f(x)\,dx
+i	\prod_{k} p_k
+i	\lim_{n \to \infty} a_n
+d	\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+d	\sum_{k=0}^{\infty} \frac{x^k}{k!} = e^x
+d	\sum_{j=1}^{n} a_{ij} = 1
+d	\prod_{i=1}^{n} x_i
+d	\int_0^1 f(x)\,dx
+d	\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+d	\int_a^b f(x)\,dx = F(b) - F(a)
+d	\iint_D f\,dA
+d	\oint_C F \cdot dr
+d	\lim_{n \to \infty} \left(1 + \frac{1}{n}\right)^n = e
+d	\lim_{h \to 0} \frac{f(x+h) - f(x)}{h}
+d	\max_{x \in [a,b]} |f(x)|
+d	\sup_{t \ge 0} X_t
+d	\bigcup_{n=1}^{\infty} A_n
+d	\bigoplus_{i} V_i
+d	\sum_{i=1}^{n}\sum_{j=1}^{m} a_{ij}
+d	\sum_{\substack{i=1 \\ i \neq j}}^{n} x_i
+d	X_t = X_0 + \int_0^t \mu_s\,ds + \int_0^t \sigma_s\,dW_s
+d	\operatorname*{arg\,min}_{\theta} L(\theta)
+d	\sum_{i<j} w_{ij}
+# brackets
+d	\left(\frac{a}{b}\right)
+d	\left[\frac{x^3}{3}\right]_0^1
+d	\left|\frac{a}{b}\right|
+d	\left\|\frac{x}{\sigma}\right\|
+d	\left\{\frac{a}{b}, c\right\}
+d	\left\lfloor \frac{n}{2} \right\rfloor
+d	\left(\sum_{i=1}^n x_i\right)^2
+d	\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+d	\left.\frac{df}{dx}\right|_{x=0}
+d	\bigl(a + (b + c)\bigr)
+d	\left\langle \frac{u}{2}, v \right\rangle
+d	\left(\left(\frac{a}{b}\right)^2 + 1\right)
+# matrices
+d	\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+d	\begin{bmatrix} 1 & 0 \\ 0 & 1 \end{bmatrix}
+d	\begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc
+d	A=\begin{pmatrix} a_{11} & a_{12} & \cdots & a_{1n}\\ a_{21} & a_{22} & \cdots & a_{2n}\\ \vdots & \vdots & \ddots & \vdots\\ a_{n1} & a_{n2} & \cdots & a_{nn} \end{pmatrix}
+d	\begin{pmatrix} x_1 \\ x_2 \\ x_3 \end{pmatrix}
+d	\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} 5 \\ 6 \end{pmatrix}
+d	\begin{matrix} a & b \\ c & d \end{matrix}
+d	J = \begin{bmatrix} \frac{\partial f_1}{\partial x_1} & \frac{\partial f_1}{\partial x_2} \\ \frac{\partial f_2}{\partial x_1} & \frac{\partial f_2}{\partial x_2} \end{bmatrix}
+d	\begin{pmatrix} 2 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{pmatrix}
+d	\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}
+# cases
+d	f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}
+d	|x| = \begin{cases} x, & x \ge 0, \\ -x, & x < 0. \end{cases}
+d	\delta_{ij} = \begin{cases} 1 & i = j \\ 0 & i \neq j \end{cases}
+# aligned
+d	\begin{aligned} a &= b + c \\ &= d + e \end{aligned}
+d	\begin{aligned} (a+b)^2 &= (a+b)(a+b) \\ &= a^2 + 2ab + b^2 \end{aligned}
+d	\begin{aligned} x + y &= 1 \\ 2x - y &= 3 \end{aligned}
+d	\begin{aligned} \sigma^2 &= \frac{1}{n}\sum_{i=1}^n (x_i - \mu)^2 \\ &= \frac{1}{n}\sum_{i=1}^n x_i^2 - \mu^2 \end{aligned}
+# accents
+i	\hat{x}
+i	\bar{x}
+i	\tilde{x}
+i	\dot{x}
+i	\ddot{x}
+i	\vec{v}
+i	\hat{\theta}_n
+i	\bar{X}_n
+i	\hat{y}_i^2
+i	\overline{AB}
+i	\widehat{f}
+i	\widetilde{W}_t
+i	\hat{h}
+i	\overline{z}
+d	\overline{x + y} = \overline{x} + \overline{y}
+d	\hat{\beta} = (X^{\top} X)^{-1} X^{\top} y
+d	\underline{x}
+d	\widehat{f g}(\xi)
+# text inside math
+d	x = 1 \quad \text{and} \quad y = 2
+d	P(\text{rain}) = 0.3
+d	\text{precision} = \frac{\text{TP}}{\text{TP} + \text{FP}}
+d	x_{\text{max}} = 10
+d	A = B \quad \text{for all } n \ge 1
+i	N_{\mathrm{eff}}
+i	T_{\text{model}}
+# decorations
+d	\underbrace{a + b + c}_{n}
+d	\overbrace{x_1 + x_2}^{\text{sum}}
+d	X \overset{d}{=} Y
+d	X_n \xrightarrow{d} X
+d	A \stackrel{\text{def}}{=} B
+# prose
+p	We took 10 samples, 5\% of them were bad, and 3 of 4 passed.
+p	The k-means method (see Section 2) is a well-known idea.
+p	\textbullet{} First point of the list, with a dash --- like this one.
+p	Prices rose 10--20 percent, and the \emph{italic} word stays a word.
+p	Let $x$, $y$ be real numbers and let $z$ be their sum.
+p	If $x > 0$ then $f(x) > 0$, and so $g(x) = 1/f(x)$ is defined.
+p	The point ($x$) and the pair ($a$, $b$) sit in brackets.
+p	For the $n$-th term and the $k$-means method we write $a_n$.
+p	$X$ is a random variable.
+p	The value is $x = 1$. Then we stop.
+p	We know that $a + b = c$ and that $\alpha \in (0, 1)$ is fixed; the rest follows.
+p	A set $A$ is open when for each $a \in A$ there is $r > 0$ with $B(a, r) \subset A$, and it is closed when its complement is open.
+p	Its error is $O(h^2)$, which is small for $h = 0.01$, and it costs $O(n \log n)$ steps in the worst case.
+p	Consider the sum $S_n = x_1 + x_2 + \dots + x_n$ of independent variables with mean $\mu$ and variance $\sigma^2 < \infty$; by the central limit theorem $(S_n - n\mu)/(\sigma\sqrt{n})$ tends to a normal variable.
+p	Use rows and columns, not \emph{x} or \emph{y} in italics.
+p	The fraction $\frac{1}{2}$ in a line and the root $\sqrt{2}$ in a line, then plain words follow here to fill it.
+p	Section 3.2 lists the A--Z of names, e.g. the U.S. and the E.U. (since 1993).

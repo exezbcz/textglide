@@ -16,4 +16,8 @@ test("require() finds the package", (t) => {
   cpSync(fileURLToPath(new URL("../packages/core/package.json", import.meta.url)), path.join(installed, "package.json"));
 
   assert.equal(createRequire(path.join(app, "index.js")).resolve("textglide"), path.join(installed, "dist/index.js"));
+
+  mkdirSync(path.join(installed, "dist/latex"));
+  writeFileSync(path.join(installed, "dist/latex/index.js"), "");
+  assert.equal(createRequire(path.join(app, "index.js")).resolve("textglide/latex"), path.join(installed, "dist/latex/index.js"));
 });

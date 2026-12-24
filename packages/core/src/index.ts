@@ -67,6 +67,8 @@ export type {
   PageDomIndex,
   PageLayout,
   PageSelectionSlice,
+  PageTextRange,
+  PageTextWriter,
   PdfSelectionOptions,
   PdfTextItemLike,
   PdfTextStyleLike,

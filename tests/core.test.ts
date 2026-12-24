@@ -180,6 +180,8 @@ test("Clean text extraction normalizes ligatures, split accents, de-hyphenates w
 
   const multi = joinMultiPageText(["End of page one contin-", "ues smoothly on page two.", "New paragraph on page three."]);
   assert.equal(multi, "End of page one continues smoothly on page two.\n\nNew paragraph on page three.");
+  // A formula on its own line, as textglide/latex writes it, stays on its own line at a page break
+  assert.equal(joinMultiPageText(["we get", "$$x = 1$$", "and so on"]), "we get\n\n$$x = 1$$\n\nand so on");
 });
 
 test("computePageHighlightRects respects partial endpoint runs as unselected obstacles", () => {

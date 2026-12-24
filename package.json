@@ -19,7 +19,9 @@
     "test:e2e": "playwright test",
     "generate:samples": "node scripts/generate-samples.mjs",
     "bench:speed": "node bench/speed.mjs",
-    "bench:size": "node bench/size.mjs"
+    "bench:size": "node bench/size.mjs",
+    "bench:latex": "node --experimental-strip-types bench/latex.mjs",
+    "bench:latex:documents": "node --experimental-strip-types bench/latex-documents.mjs tests/latex/documents/*.tex"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

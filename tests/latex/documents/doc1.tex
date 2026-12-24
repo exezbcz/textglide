@@ -1,0 +1,104 @@
+\documentclass[10pt]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\title{Stochastic Calculus for Finance\\[2pt] \large Lecture 6: It\^o's formula, change of measure and Black--Scholes}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Brownian motion, briefly}
+
+Throughout, $(\Omega, \mathcal{F}, \mathbb{P})$ is a probability space carrying a standard Brownian motion $W = (W_t)_{t \geq 0}$, and $(\mathcal{F}_t)_{t \geq 0}$ is the filtration it generates, completed by the null sets. Recall the defining properties: $W_0 = 0$; the increment $W_t - W_s$ is independent of $\mathcal{F}_s$ for $0 \leq s < t$; and $W_t - W_s \sim \mathcal{N}(0, t - s)$. In particular $\mathbb{E}[W_t] = 0$ and $\mathbb{E}[W_s W_t] = \min(s, t)$.
+
+Paths are continuous but nowhere differentiable, and this is exactly why ordinary calculus fails. Take a partition $0 = t_0 < t_1 < \dots < t_n = T$ with mesh $\delta_n = \max_i (t_i - t_{i-1})$. Then
+\[
+\sum_{i=1}^{n} \bigl( W_{t_i} - W_{t_{i-1}} \bigr)^2 \longrightarrow T \qquad \text{in } L^2(\mathbb{P}) \text{ as } \delta_n \to 0,
+\]
+whereas for a continuously differentiable function $g$ the same sum is of order $\delta_n$ and vanishes. One summarises this heuristically as $(\mathrm{d}W_t)^2 = \mathrm{d}t$---a rule that is wrong as a statement about numbers but right as a statement about integrals.
+
+A quick numerical sanity check is instructive. Simulating 10\,000 paths on a grid of 250 steps (one trading year, $T = 1$) and computing the realised quadratic variation, about 95\% of the values fall within $1 \pm 0.18$, consistent with the variance $2T^2/n$ of the sum above.
+
+\section{The It\^o integral and It\^o's formula}
+
+For a progressively measurable process $H$ with $\mathbb{E}\int_0^T H_s^2 \, \mathrm{d}s < \infty$ the stochastic integral $\int_0^T H_s \, \mathrm{d}W_s$ is defined as the $L^2$-limit of sums $\sum_i H_{t_{i-1}} (W_{t_i} - W_{t_{i-1}})$, where the integrand is evaluated at the \emph{left} endpoint of each interval. The construction rests on the It\^o isometry
+\begin{equation}
+\mathbb{E}\left[ \left( \int_0^T H_s \, \mathrm{d}W_s \right)^{2} \right] = \mathbb{E}\left[ \int_0^T H_s^2 \, \mathrm{d}s \right].
+\end{equation}
+The resulting process $M_t = \int_0^t H_s \, \mathrm{d}W_s$ is a continuous martingale with quadratic variation $\langle M \rangle_t = \int_0^t H_s^2 \, \mathrm{d}s$.
+
+Choosing the left endpoint has consequences. For $H = W$ one finds
+\begin{align*}
+\int_0^T W_t \, \mathrm{d}W_t &= \lim_{n \to \infty} \sum_{i=1}^{n} W_{t_{i-1}} \left( W_{t_i} - W_{t_{i-1}} \right) \\
+&= \frac{1}{2} W_T^2 - \frac{1}{2} T,
+\end{align*}
+and the extra term $-\tfrac{1}{2} T$ is the signature of the quadratic variation.
+
+\textbf{Theorem 1 (It\^o's formula).} \emph{Let $X$ be an It\^o process, $\mathrm{d}X_t = \mu_t \, \mathrm{d}t + \sigma_t \, \mathrm{d}W_t$, and let $f \in C^{1,2}([0, T] \times \mathbb{R})$. Then}
+\begin{equation}
+\mathrm{d} f(t, X_t) = \Bigl( \partial_t f + \mu_t \, \partial_x f + \frac{1}{2} \sigma_t^2 \, \partial_{xx} f \Bigr) \, \mathrm{d}t + \sigma_t \, \partial_x f \, \mathrm{d}W_t,
+\end{equation}
+\emph{where all partial derivatives are evaluated at $(t, X_t)$.}
+
+\textbf{Example.} Let $S$ solve $\mathrm{d}S_t = \mu S_t \, \mathrm{d}t + \sigma S_t \, \mathrm{d}W_t$ with $S_0 > 0$. Applying the formula to $f(x) = \ln x$ gives $\mathrm{d}(\ln S_t) = (\mu - \sigma^2/2) \, \mathrm{d}t + \sigma \, \mathrm{d}W_t$, hence
+\[
+S_t = S_0 \exp\left( \Bigl( \mu - \frac{\sigma^2}{2} \Bigr) t + \sigma W_t \right), \qquad t \geq 0.
+\]
+$S_t$ is therefore log-normal: $\ln S_t \sim \mathcal{N}\bigl( \ln S_0 + (\mu - \tfrac{1}{2}\sigma^2) t, \, \sigma^2 t \bigr)$. With $\mu = 0.08$ and $\sigma = 0.2$ the median of $S_1 / S_0$ is $e^{0.06} \approx 1.062$, while its mean is $e^{0.08} \approx 1.083$---a gap of roughly 2\%.
+
+\section{Change of measure}
+
+Let $\theta$ be adapted and bounded (Novikov's condition $\mathbb{E} \exp\bigl( \frac{1}{2} \int_0^T \theta_s^2 \, \mathrm{d}s \bigr) < \infty$ is enough) and define the density process
+\begin{equation}
+Z_t = \exp\left( -\int_0^t \theta_s \, \mathrm{d}W_s - \frac{1}{2} \int_0^t \theta_s^2 \, \mathrm{d}s \right), \qquad 0 \leq t \leq T.
+\end{equation}
+By It\^o's formula, $\mathrm{d}Z_t = -\theta_t Z_t \, \mathrm{d}W_t$, so $Z$ is a positive local martingale; under the stated assumption it is a true martingale with $\mathbb{E}[Z_T] = 1$.
+
+\textbf{Theorem 2 (Girsanov).} \emph{Define $\mathbb{Q}$ on $\mathcal{F}_T$ by $\mathrm{d}\mathbb{Q} = Z_T \, \mathrm{d}\mathbb{P}$. Then the process}
+\[
+\widetilde{W}_t = W_t + \int_0^t \theta_s \, \mathrm{d}s, \qquad 0 \leq t \leq T,
+\]
+\emph{is a standard Brownian motion under $\mathbb{Q}$.}
+
+Two remarks. First, $\mathbb{Q}$ and $\mathbb{P}$ are equivalent, i.e.\ they have the same null sets, because $Z_T > 0$ almost surely. Second, the theorem only changes the \emph{drift}: the volatility of an It\^o process is the same under both measures, since quadratic variation is a pathwise quantity.
+
+\section{Pricing a European call}
+
+In the Black--Scholes market there is a bank account $B_t = e^{rt}$ and one stock following the geometric Brownian motion above. Choosing $\theta = (\mu - r)/\sigma$, the market price of risk, Girsanov's theorem gives
+\[
+\mathrm{d}S_t = r S_t \, \mathrm{d}t + \sigma S_t \, \mathrm{d}\widetilde{W}_t,
+\]
+so the discounted price $e^{-rt} S_t$ is a $\mathbb{Q}$-martingale. The arbitrage-free price of a claim $H = h(S_T)$ is then
+\begin{equation}
+V_t = \mathbb{E}^{\mathbb{Q}}\left[ e^{-r(T - t)} \, h(S_T) \,\middle|\, \mathcal{F}_t \right] = v(t, S_t).
+\end{equation}
+Equivalently, by the Feynman--Kac theorem, $v$ solves the terminal value problem
+\begin{gather}
+\frac{\partial v}{\partial t} + \frac{1}{2} \sigma^2 s^2 \frac{\partial^2 v}{\partial s^2} + r s \frac{\partial v}{\partial s} - r v = 0, \\
+v(T, s) = h(s), \qquad s > 0.
+\end{gather}
+
+For the call, $h(s) = (s - K)^+$, and a direct computation of the Gaussian integral yields the Black--Scholes formula
+\begin{align*}
+C(t, s) &= s \, \Phi(d_1) - K e^{-r(T - t)} \, \Phi(d_2), \\
+d_{1,2} &= \frac{\ln(s/K) + \bigl( r \pm \frac{1}{2} \sigma^2 \bigr)(T - t)}{\sigma \sqrt{T - t}},
+\end{align*}
+where $\Phi$ is the standard normal distribution function. Note that $d_2 = d_1 - \sigma\sqrt{T - t}$ and that $\mu$ does not appear anywhere: two investors who disagree about the expected return still agree on the price.
+
+The hedge ratio is $\Delta_t = \partial C / \partial s = \Phi(d_1) \in (0, 1)$. For an at-the-money option with $T - t = 0.5$, $r = 2\%$ and $\sigma = 25\%$ one gets $d_1 \approx 0.145$ and $\Delta \approx 0.56$, so the writer holds a little more than half a share per option sold. Put--call parity,
+\[
+C_t - P_t = S_t - K e^{-r(T - t)},
+\]
+holds without any model at all, and is a cheap check on numerical code.
+
+\section{Exercises}
+
+\begin{enumerate}
+\item Show that $W_t^2 - t$ and $\exp(\lambda W_t - \frac{1}{2} \lambda^2 t)$ are martingales for every $\lambda \in \mathbb{R}$.
+\item Let $X_t = \int_0^t e^{-\kappa (t - s)} \, \mathrm{d}W_s$ with $\kappa > 0$. Find $\operatorname{Var}(X_t)$ and its limit as $t \to \infty$.
+\item (Harder; problems 10--20 on the sheet are similar.) Derive the price of a digital option paying $\mathbf{1}_{\{S_T > K\}}$ and compare it with $-\partial C / \partial K$.
+\end{enumerate}
+
+\end{document}

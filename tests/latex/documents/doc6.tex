@@ -1,0 +1,158 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[letterpaper,margin=0.75in,columnsep=0.25in]{geometry}
+
+\title{\textbf{Clipped SGD under Heavy-Tailed Noise:\\ A Short High-Probability Analysis}}
+\author{Anonymous Authors\\ Paper under double-blind review}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Stochastic gradients in modern training pipelines often have heavy tails: their variance may be very large or even infinite. We study gradient clipping for smooth non-convex objectives when the noise has only a bounded moment of order $\alpha \in (1, 2]$. We give a self-contained bound showing that, with probability at least $1 - \delta$, clipped SGD finds a point with $\|\nabla F(x)\| \leq \varepsilon$ after $O(\varepsilon^{-(3\alpha - 2)/(\alpha - 1)})$ iterations, up to a factor logarithmic in $1/\delta$. On a synthetic regression task with Student-$t$ noise, clipping reduces the median final gradient norm by 38\% relative to plain SGD, and the fraction of diverging runs drops from 14\% to 0\%.
+\end{abstract}
+
+\section{Introduction}
+
+Stochastic gradient descent (SGD) and its variants remain the default optimisers for large-scale learning \cite{robbins1951, bottou2018}. Classical analyses assume that the stochastic gradient $g(x, \xi)$ has bounded variance, $\mathbb{E}\|g(x,\xi) - \nabla F(x)\|^2 \leq \sigma^2$. Empirical studies of deep networks, however, report gradient noise whose tails look closer to a power law \cite{simsekli2019, zhang2020}. Under such noise a single large sample can undo many iterations of progress.
+
+Gradient clipping, used for recurrent networks since at least 2013 \cite{pascanu2013}, is the simplest remedy. Its behaviour under heavy tails has been studied both in expectation \cite{zhang2020} and with high probability \cite{gorbunov2020, sadiev2023}. Our contributions are modest:
+(i)~a short proof of a high-probability bound in the non-convex setting, using only Freedman's inequality;
+(ii)~an explicit dependence on the clipping level~$\tau$; and
+(iii)~a small experiment illustrating the failure mode of unclipped SGD.
+
+\paragraph{Related work.} For bounded variance, SGD with step size $\eta \propto T^{-1/2}$ reaches $\min_t \mathbb{E}\|\nabla F(x_t)\|^2 = O(T^{-1/2})$ on smooth non-convex problems \cite{ghadimi2013}. High-probability versions of such results usually rely on sub-Gaussian noise, which excludes the heavy-tailed regime. Normalised and clipped methods with momentum were analysed in \cite{cutkosky2021}, and adaptive methods such as Adam \cite{kingma2015} are often credited with an implicit clipping effect \cite{zhang2020}. The rate in Theorem~1 is of the same order as the in-expectation rate of \cite{zhang2020}, up to the logarithmic factor.
+
+\paragraph{Notation.} $\|\cdot\|$ is the Euclidean norm, $\langle \cdot, \cdot \rangle$ the inner product, and $\mathbb{E}_t[\cdot]$ the conditional expectation given $x_0, \ldots, x_t$. We write $a \lesssim b$ if $a \leq C b$ for a constant $C$ depending only on $\alpha$.
+
+\section{Problem setting}
+
+We consider the stochastic optimisation problem
+\begin{equation}\label{eq:problem}
+  \min_{x \in \mathbb{R}^d} \; F(x) = \mathbb{E}_{\xi \sim \mathcal{P}} \bigl[ f(x; \xi) \bigr],
+\end{equation}
+where $F$ may be non-convex. We make three assumptions.
+
+\paragraph{A1 (smoothness).} $F$ is bounded below by $F^\ast$ and its gradient is $L$-Lipschitz:
+\[
+  \|\nabla F(x) - \nabla F(y)\| \leq L \|x - y\| \quad \text{for all } x, y.
+\]
+
+\paragraph{A2 (heavy-tailed noise).} The oracle returns $g(x, \xi)$ with $\mathbb{E}[g(x,\xi)] = \nabla F(x)$ and, for some $\alpha \in (1, 2]$ and $\sigma > 0$,
+\begin{equation}\label{eq:moment}
+  \mathbb{E} \|g(x, \xi) - \nabla F(x)\|^{\alpha} \leq \sigma^{\alpha}.
+\end{equation}
+
+\paragraph{A3 (bounded gradients).} $\|\nabla F(x)\| \leq G$ for all $x$.
+
+For $\alpha = 2$, A2 is the usual bounded-variance condition. For $\alpha < 2$ the variance may be infinite: Student's $t$ distribution with $\nu$ degrees of freedom, whose density is proportional to $(1 + u^2/\nu)^{-(\nu+1)/2}$, satisfies \eqref{eq:moment} for every $\alpha < \nu$ but has infinite variance when $\nu \leq 2$. Assumption A3 is restrictive but standard in older analyses; it can be removed at the cost of a longer argument \cite{sadiev2023}.
+
+\section{Algorithm}
+
+For $\tau > 0$ the clipping operator is
+\begin{equation}\label{eq:clip}
+  \operatorname{clip}_\tau(g) = \min\Bigl\{ 1, \frac{\tau}{\|g\|} \Bigr\}\, g .
+\end{equation}
+Clipped SGD with constant step size $\eta$ performs, for $t = 0, \ldots, T - 1$,
+\begin{equation}\label{eq:update}
+  x_{t+1} = x_t - \eta\, \hat{g}_t, \qquad \hat{g}_t = \operatorname{clip}_\tau\bigl(g(x_t, \xi_t)\bigr).
+\end{equation}
+By construction $\|\hat{g}_t\| \leq \tau$, so a single step moves the iterate by at most $\eta \tau$ regardless of the noise. We use the parameter choice
+\begin{gather}
+  \tau = \max\bigl\{ 2G, \; \sigma\, T^{1/(3\alpha - 2)} \bigr\}, \label{eq:tau}\\
+  \eta = \min\Bigl\{ \frac{1}{8L}, \; \sqrt{\frac{\Delta}{L T \sigma^{\alpha} \tau^{2-\alpha}}} \Bigr\}, \label{eq:eta}
+\end{gather}
+where $\Delta = F(x_0) - F^\ast$. For $\alpha = 2$ and large $T$ this gives $\tau \propto T^{1/4}$ and $\eta \propto T^{-1/2}$.
+
+\section{Analysis}
+
+\paragraph{Lemma 1} (bias and variance of clipping)\textbf{.} \textit{Let A2 hold and $\|\nabla F(x)\| \leq \tau/2$. Then $\hat{g} = \operatorname{clip}_\tau(g(x,\xi))$ satisfies}
+\begin{align}
+  \bigl\|\mathbb{E}[\hat{g}] - \nabla F(x)\bigr\| &\leq \frac{2^{\alpha}\sigma^{\alpha}}{\tau^{\alpha - 1}}, \label{eq:bias}\\
+  \mathbb{E}\bigl\|\hat{g} - \mathbb{E}[\hat{g}]\bigr\|^2 &\leq 18\, \sigma^{\alpha} \tau^{2 - \alpha}. \label{eq:var}
+\end{align}
+
+The bias \eqref{eq:bias} decreases with $\tau$, while the variance bound \eqref{eq:var} increases with $\tau$ when $\alpha < 2$; the choice \eqref{eq:tau} balances the two.
+
+\paragraph{Theorem 1.} \textit{Let A1--A3 hold and choose $\tau, \eta$ as in \eqref{eq:tau}--\eqref{eq:eta}. Then for every $\delta \in (0, 1)$, with probability at least $1 - \delta$,}
+\begin{equation}\label{eq:main}
+  \frac{1}{T}\sum_{t=0}^{T-1} \|\nabla F(x_t)\|^2
+  \lesssim \frac{(L\Delta + G^2 + \sigma^2) \log(T/\delta)}{T^{(2\alpha - 2)/(3\alpha - 2)}} .
+\end{equation}
+
+\paragraph{Proof sketch.} Write $\hat{g}_t = \nabla F(x_t) + b_t + \theta_t$ with bias $b_t = \mathbb{E}_t[\hat{g}_t] - \nabla F(x_t)$ and noise $\theta_t = \hat{g}_t - \mathbb{E}_t[\hat{g}_t]$. Since $\tau \geq 2G$, Lemma~1 applies at every iterate. By A1, Young's inequality and $\eta \leq 1/(8L)$,
+\begin{align}
+  F(x_{t+1})
+  &\leq F(x_t) - \eta \langle \nabla F(x_t), \hat{g}_t \rangle + \frac{L\eta^2}{2}\|\hat{g}_t\|^2 \nonumber\\
+  &\leq F(x_t) - \frac{\eta}{4}\|\nabla F(x_t)\|^2 + \eta\|b_t\|^2 \nonumber\\
+  &\quad - \eta \zeta_t + L \eta^2 \|\theta_t\|^2, \label{eq:descent}
+\end{align}
+where $\zeta_t = \langle \nabla F(x_t), \theta_t \rangle$. Summing \eqref{eq:descent} over $t$ and dividing by $\eta T / 4$ yields
+\begin{multline}\label{eq:sum}
+  \frac{1}{T}\sum_{t=0}^{T-1} \|\nabla F(x_t)\|^2 \leq \frac{4\Delta}{\eta T} + \frac{4}{T}\sum_{t=0}^{T-1}\|b_t\|^2 \\
+  - \frac{4}{T}\sum_{t=0}^{T-1} \zeta_t + \frac{4L\eta}{T}\sum_{t=0}^{T-1} \|\theta_t\|^2 .
+\end{multline}
+The $\zeta_t$ form a martingale difference sequence with $|\zeta_t| \leq 2G\tau$ and, by \eqref{eq:var}, conditional variances summing to at most $V_T = 18\, T G^2 \sigma^{\alpha} \tau^{2-\alpha}$. Freedman's inequality \cite{freedman1975} therefore gives, with probability at least $1 - \delta/2$,
+\[
+  \Bigl| \sum_{t=0}^{T-1} \zeta_t \Bigr|
+  \leq \sqrt{2 V_T \log\tfrac{4}{\delta}} + \frac{4G\tau}{3}\log\frac{4}{\delta}.
+\]
+The same argument applied to $\|\theta_t\|^2 - \mathbb{E}_t\|\theta_t\|^2$, which is bounded by $4\tau^2$, controls the last sum in \eqref{eq:sum}. Inserting these bounds and \eqref{eq:bias} into \eqref{eq:sum} and substituting \eqref{eq:tau}--\eqref{eq:eta} gives \eqref{eq:main}. \hfill $\square$
+
+\medskip
+Setting the right-hand side of \eqref{eq:main} equal to $\varepsilon^2$ recovers the iteration count stated in the abstract. For $\alpha = 2$ the rate is $\tilde{O}(T^{-1/2})$, which matches the in-expectation rate of SGD with bounded variance; as $\alpha \downarrow 1$ the exponent $(2\alpha - 2)/(3\alpha - 2)$ tends to $0$.
+
+\paragraph{Remark (convex case).} If $F$ is convex with minimiser $x^\ast$ and $R = \|x_0 - x^\ast\|$, the same decomposition applied to $\|x_{t+1} - x^\ast\|^2$ instead of $F(x_{t+1})$ gives, for the averaged iterate $\bar{x}_T = \frac{1}{T}\sum_{t=0}^{T-1} x_t$ and a suitable choice of $\tau$ and $\eta$,
+\[
+  F(\bar{x}_T) - F^\ast \lesssim \frac{L R^2}{T} + \frac{R\,\sigma \log(T/\delta)}{T^{(\alpha - 1)/\alpha}}
+\]
+with probability at least $1 - \delta$. For $\alpha = 2$ the second term is the familiar $\sigma R / \sqrt{T}$.
+
+\section{Experiments}
+
+We minimise the least-squares objective $F(x) = \frac{1}{2n}\|Ax - y\|^2$ with $d = 50$ and $n = 10{,}000$, where the entries of $A$ are i.i.d.\ standard normal. Stochastic gradients are computed on mini-batches of size $32$ and perturbed by i.i.d.\ Student-$t$ noise with $\nu = 1.5$ degrees of freedom, so that A2 holds for $\alpha < 1.5$ but the variance is infinite. Both methods use $\eta = 10^{-3}$ and $T = 2 \times 10^4$ steps; clipped SGD uses $\tau = 5$. Each configuration is repeated over 50 random seeds.
+
+Plain SGD diverged in 7 of the 50 runs (14\%), in each case after a single noise sample with norm above $10^3$; we call a run diverged if $\|x_t\| > 10^6$ at some $t$. Clipped SGD never diverged. Among the runs that converged, the median final gradient norm was $0.115$ for SGD and $0.071$ for clipped SGD, a reduction of 38\% (Table~\ref{tab:results}). Varying $\tau$ over $\{1, 2, 5, 10, 20\}$ changed the median by less than 10\% for $\tau \geq 2$, while $\tau = 1$ slowed convergence noticeably, consistent with the bias term in \eqref{eq:bias}.
+
+\begin{table}[t]
+  \centering
+  \caption{Results over 50 seeds ($\nu = 1.5$, $T = 2 \times 10^4$). Div.\ is the number of diverged runs; the median and interquartile range (IQR) of $\|\nabla F(x_T)\|$ are over the remaining runs.}
+  \label{tab:results}
+  \medskip
+  \begin{tabular}{lcccc}
+    \hline
+    Method & $\tau$ & Div. & Median & IQR \\
+    \hline
+    SGD     & $\infty$ & 7 & 0.115 & 0.081--0.162 \\
+    Clipped & 1  & 0 & 0.143 & 0.120--0.171 \\
+    Clipped & 2  & 0 & 0.074 & 0.061--0.090 \\
+    Clipped & 5  & 0 & 0.071 & 0.058--0.086 \\
+    Clipped & 10 & 0 & 0.073 & 0.059--0.091 \\
+    Clipped & 20 & 0 & 0.078 & 0.062--0.101 \\
+    \hline
+  \end{tabular}
+\end{table}
+
+A run of plain SGD that survives the large samples ends close to the clipped runs, so the gap in the median is driven mostly by a few near-divergent runs. The wall-clock overhead of clipping, one norm computation per step, was below 2\% in our implementation.
+
+\section{Conclusion}
+
+Clipping turns a heavy-tailed oracle into a bounded one at the price of a controlled bias, and Freedman's inequality then gives high-probability guarantees with only a $\log(1/\delta)$ dependence. Extending the argument to adaptive methods such as Adam, where clipping interacts with the per-coordinate step sizes, is left for future work.
+
+\begin{thebibliography}{11}
+\bibitem{robbins1951} H.~Robbins and S.~Monro. A stochastic approximation method. \emph{Ann.\ Math.\ Statist.}, 22(3):400--407, 1951.
+\bibitem{bottou2018} L.~Bottou, F.~E. Curtis, and J.~Nocedal. Optimization methods for large-scale machine learning. \emph{SIAM Review}, 60(2):223--311, 2018.
+\bibitem{simsekli2019} U.~\c{S}im\c{s}ekli, L.~Sagun, and M.~G\"{u}rb\"{u}zbalaban. A tail-index analysis of stochastic gradient noise in deep neural networks. In \emph{Proc.\ ICML}, 2019.
+\bibitem{zhang2020} J.~Zhang, S.~P. Karimireddy, A.~Veit, S.~Kim, S.~Reddi, S.~Kumar, and S.~Sra. Why are adaptive methods good for attention models? In \emph{Proc.\ NeurIPS}, 2020.
+\bibitem{pascanu2013} R.~Pascanu, T.~Mikolov, and Y.~Bengio. On the difficulty of training recurrent neural networks. In \emph{Proc.\ ICML}, 2013.
+\bibitem{gorbunov2020} E.~Gorbunov, M.~Danilova, and A.~Gasnikov. Stochastic optimization with heavy-tailed noise via accelerated gradient clipping. In \emph{Proc.\ NeurIPS}, 2020.
+\bibitem{sadiev2023} A.~Sadiev, M.~Danilova, E.~Gorbunov, et~al. High-probability bounds for stochastic optimization and variational inequalities: the case of unbounded variance. In \emph{Proc.\ ICML}, 2023.
+\bibitem{ghadimi2013} S.~Ghadimi and G.~Lan. Stochastic first- and zeroth-order methods for nonconvex stochastic programming. \emph{SIAM J.\ Optim.}, 23(4):2341--2368, 2013.
+\bibitem{cutkosky2021} A.~Cutkosky and H.~Mehta. High-probability bounds for non-convex stochastic optimization with heavy tails. In \emph{Proc.\ NeurIPS}, 2021.
+\bibitem{kingma2015} D.~P. Kingma and J.~Ba. Adam: A method for stochastic optimization. In \emph{Proc.\ ICLR}, 2015.
+\bibitem{freedman1975} D.~A. Freedman. On tail probabilities for martingales. \emph{Ann.\ Probab.}, 3(1):100--118, 1975.
+\end{thebibliography}
+
+\end{document}

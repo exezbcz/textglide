@@ -16,6 +16,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "textglide/styles.css": path.join(coreSrc, "styles.css"),
+      "textglide/latex": path.join(coreSrc, "latex/index.ts"),
       "textglide": path.join(coreSrc, "index.ts"),
     },
   },

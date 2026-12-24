@@ -4,6 +4,7 @@ import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "pdfjs-dist/web/pdf_viewer.css";
 import "textglide/styles.css";
 import { attachTextglide } from "textglide";
+import { latexCopy } from "textglide/latex";
 
 Object.assign(globalThis, { pdfjsLib });
 const { EventBus, PDFLinkService, PDFViewer } = await import("pdfjs-dist/web/pdf_viewer.mjs");
@@ -15,7 +16,11 @@ const linkService = new PDFLinkService({ eventBus });
 const viewer = new PDFViewer({ container: document.getElementById("container") as HTMLDivElement, eventBus, linkService });
 linkService.setViewer(viewer);
 
-const attach = () => attachTextglide(viewer, { enablePermissions: query.has("permissions") });
+const attach = () =>
+  attachTextglide(viewer, {
+    enablePermissions: query.has("permissions"),
+    ...(query.has("latex") ? { textWriter: latexCopy({ getPage: (n) => viewer.pdfDocument?.getPage(n) }) } : {}),
+  });
 /** `late` attaches once the first pages are on screen, `native` never does. */
 let glide = query.has("native") || query.has("late") ? null : attach();
 
@@ -41,7 +46,7 @@ function longPdf(pages: number, word = "Page"): Uint8Array {
 /** `long:30` and `other:3` build a document here; anything else is a URL. */
 async function open(source: string): Promise<void> {
   const built = /^(long|other):(\d+)$/.exec(source);
-  const doc = await pdfjsLib.getDocument(built ? { data: longPdf(Number(built[2]), built[1] === "long" ? "Page" : "Other") } : { url: source }).promise;
+  const doc = await pdfjsLib.getDocument(built ? { data: longPdf(Number(built[2]), built[1] === "long" ? "Page" : "Other") } : { url: source, fontExtraProperties: query.has("latex") }).promise;
   if (query.has("forbidCopy")) doc.getPermissions = async () => new Set([pdfjsLib.PermissionFlag.PRINT]);
   const rendered = new Promise<void>((resolve) => eventBus.on("textlayerrendered", () => resolve(), { once: true }));
   viewer.setDocument(doc);

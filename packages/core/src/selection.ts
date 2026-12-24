@@ -110,6 +110,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     container = scroller,
     shouldIgnoreTarget,
     loadPageLayout,
+    textWriter,
     maxCachedPages = 48,
     dehyphenate = true,
     normalizeUnicode = true,
@@ -225,6 +226,9 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (caretEquals(anchor, focus)) return null;
     const { start, end } = orderCarets(anchor, focus);
     const slices: PageSelectionSlice[] = [];
+    const layouts: PageLayout[] = [];
+    /** Slices whose text the writer has not finished. */
+    const unwritten = new Set<number>();
     const incompletePages: number[] = [];
 
     for (let pageNum = start.page; pageNum <= end.page; pageNum++) {
@@ -258,6 +262,20 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
           pageEnd.offset,
           { dehyphenate, normalizeUnicode },
         ));
+      let written: string | null | undefined = textWriter ? undefined : null;
+      const ensureWritten = () => {
+        if (written === undefined) {
+          const range = { startRun: pageStart.runIndex, startOffset: pageStart.offset, endRun: pageEnd.runIndex, endOffset: pageEnd.offset };
+          try {
+            written = textWriter!.write(layout, range, { dehyphenate, normalizeUnicode });
+          } catch {
+            written = null;
+          }
+          if (written !== undefined) unwritten.delete(pageNum);
+        }
+        return written ?? ensureText().text;
+      };
+      if (textWriter) unwritten.add(pageNum);
 
       let cachedUtf16: { ranges: Utf16Interval[]; envelope?: Utf16Interval } | null = null;
       const ensureUtf16 = () =>
@@ -280,7 +298,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
           return (geometry ??= computeSliceGeometry(layout, pageStart, pageEnd)).obstacles;
         },
         get text() {
-          return ensureText().text;
+          return ensureWritten();
         },
         get rawText() {
           return ensureText().rawText;
@@ -294,9 +312,11 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       };
 
       slices.push(slice);
+      layouts.push(layout);
     }
 
     if (!slices.length) return null;
+    textWriter?.prepare(layouts).catch(() => {});
 
     let cachedDocText: string | null = null;
     let cachedDocRaw: string | null = null;
@@ -311,10 +331,13 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       incompletePages,
       isDragging,
       get text() {
-        return (cachedDocText ??= joinMultiPageText(
+        if (cachedDocText !== null) return cachedDocText;
+        const joined = joinMultiPageText(
           slices.map((s) => s.text),
           dehyphenate,
-        ));
+        );
+        if (!unwritten.size) cachedDocText = joined;
+        return joined;
       },
       get rawText() {
         return (cachedDocRaw ??= slices.map((s) => s.rawText).join("\n"));
@@ -1214,6 +1237,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     for (const cancel of [...pendingMounts.values()]) cancel();
     registry.destroy();
     rectSliceCache.clear();
+    textWriter?.reset();
   };
 
   const destroy = () => {
@@ -1227,6 +1251,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     setOwning(false);
     registry.destroy();
     rectSliceCache.clear();
+    textWriter?.reset();
     current = null;
     collapsedCaret = null;
     gesture = null;

@@ -12,6 +12,7 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client"],
     "paths": {
+      "textglide/latex": ["../packages/core/src/latex/index.ts"],
       "textglide": ["../packages/core/src/index.ts"],
       "textglide/styles.css": ["../packages/core/src/styles.css"]
     }

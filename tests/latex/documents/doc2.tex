@@ -1,0 +1,99 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries Numerical Methods II}\\[4pt]
+{\large Week 4: polynomial interpolation, cubic splines and quadrature}
+\end{center}
+
+\section{Interpolation and its error}
+
+Let $x_0 < x_1 < \cdots < x_n$ be distinct nodes in $[a, b]$ and let $y_i = f(x_i)$. There is exactly one polynomial $p_n$ of degree at most $n$ with $p_n(x_i) = y_i$ for $i = 0, 1, \ldots, n$. In Lagrange form,
+\begin{equation}
+p_n(x) = \sum_{i=0}^{n} y_i \, \ell_i(x), \qquad \ell_i(x) = \prod_{\substack{j = 0 \\ j \neq i}}^{n} \frac{x - x_j}{x_i - x_j},
+\end{equation}
+so that $\ell_i(x_j) = \delta_{ij}$. The Newton form $p_n(x) = \sum_{k=0}^{n} f[x_0, \ldots, x_k] \prod_{j=0}^{k-1} (x - x_j)$, built from divided differences, is cheaper to update when a node is added and is evaluated by a Horner-like scheme in $\mathcal{O}(n)$ operations.
+
+\textbf{Theorem 1.} \emph{If $f \in C^{n+1}[a, b]$, then for every $x \in [a, b]$ there is a point $\xi_x \in (a, b)$ such that}
+\begin{equation*}
+f(x) - p_n(x) = \frac{f^{(n+1)}(\xi_x)}{(n+1)!} \, \omega_{n+1}(x), \qquad \omega_{n+1}(x) = \prod_{i=0}^{n} (x - x_i).
+\end{equation*}
+
+The bound contains two factors, and they behave very differently. The derivative factor depends only on $f$; the node polynomial $\omega_{n+1}$ depends only on where we sample. For Runge's function $f(x) = 1/(1 + 25x^2)$ on $[-1, 1]$ the derivatives grow so fast that equispaced interpolation diverges: the maximal error is about 0.43 for $n = 5$, about 1.9 for $n = 10$ and almost 60 for $n = 20$. Chebyshev nodes
+\[
+x_k = \cos\left( \frac{(2k + 1)\pi}{2(n + 1)} \right), \qquad k = 0, \ldots, n,
+\]
+minimise $\max_{x \in [-1, 1]} |\omega_{n+1}(x)|$, the minimum being $2^{-n}$, and for the same function they bring the error down to roughly 0.015 at $n = 20$---a reduction by more than 99.9\%.
+
+\section{Cubic splines}
+
+High-degree polynomials are the wrong tool for long tables of data. A \emph{cubic spline} on the knots $a = x_0 < \cdots < x_n = b$ is a function $s \in C^2[a, b]$ whose restriction to each $[x_i, x_{i+1}]$ is a cubic polynomial $s_i$. Counting gives $4n$ coefficients and $4n - 2$ conditions (interpolation at the knots plus continuity of $s$, $s'$ and $s''$ at the interior knots), so two conditions are missing. The usual choices are:
+\begin{itemize}
+\item natural: $s''(x_0) = s''(x_n) = 0$;
+\item clamped: $s'(x_0) = f'(x_0)$ and $s'(x_n) = f'(x_n)$, when the slopes are known;
+\item not-a-knot: $s'''$ is continuous at $x_1$ and at $x_{n-1}$ --- the default in several libraries.
+\end{itemize}
+
+It is convenient to work with the moments $M_i = s''(x_i)$ and the step sizes $h_i = x_{i+1} - x_i$. Since $s''$ is linear on each interval, integrating twice and imposing $s_i(x_i) = y_i$, $s_i(x_{i+1}) = y_{i+1}$ gives
+\begin{multline}
+s_i(x) = M_i \frac{(x_{i+1} - x)^3}{6 h_i} + M_{i+1} \frac{(x - x_i)^3}{6 h_i} \\
++ \left( y_i - \frac{M_i h_i^2}{6} \right) \frac{x_{i+1} - x}{h_i} + \left( y_{i+1} - \frac{M_{i+1} h_i^2}{6} \right) \frac{x - x_i}{h_i}.
+\end{multline}
+Continuity of the first derivative at $x_i$ then yields, for $i = 1, \ldots, n - 1$,
+\begin{equation}
+h_{i-1} M_{i-1} + 2 (h_{i-1} + h_i) M_i + h_i M_{i+1} = 6 \left( \frac{y_{i+1} - y_i}{h_i} - \frac{y_i - y_{i-1}}{h_{i-1}} \right).
+\end{equation}
+For equally spaced knots and natural end conditions ($M_0 = M_n = 0$) this is the tridiagonal system
+\[
+\begin{pmatrix}
+4 & 1 & & & \\
+1 & 4 & 1 & & \\
+ & \ddots & \ddots & \ddots & \\
+ & & 1 & 4 & 1 \\
+ & & & 1 & 4
+\end{pmatrix}
+\begin{pmatrix} M_1 \\ M_2 \\ \vdots \\ M_{n-2} \\ M_{n-1} \end{pmatrix}
+= \frac{6}{h^2}
+\begin{pmatrix} \delta^2 y_1 \\ \delta^2 y_2 \\ \vdots \\ \delta^2 y_{n-2} \\ \delta^2 y_{n-1} \end{pmatrix},
+\]
+where $\delta^2 y_i = y_{i+1} - 2 y_i + y_{i-1}$. The matrix is strictly diagonally dominant, hence regular, and the Thomas algorithm solves the system in $8n$ flops or so, without pivoting.
+
+Two facts explain why splines are so popular. First, among all $g \in C^2[a, b]$ interpolating the data, the natural spline minimises the bending energy,
+\[
+\int_a^b \bigl[ s''(x) \bigr]^2 \, \mathrm{d}x \leq \int_a^b \bigl[ g''(x) \bigr]^2 \, \mathrm{d}x .
+\]
+Second, the error is uniformly small: for the clamped spline and $f \in C^4[a, b]$,
+\begin{equation*}
+\| f - s \|_{\infty} \leq \frac{5}{384} \, h^4 \, \| f^{(4)} \|_{\infty}, \qquad h = \max_i h_i,
+\end{equation*}
+so halving $h$ reduces the error by a factor of about 16.
+
+\section{Quadrature}
+
+Integrating the interpolant instead of $f$ gives the Newton--Cotes rules. On a uniform grid $x_i = a + ih$ with $h = (b - a)/n$, the composite trapezoidal rule is
+\[
+T_h(f) = h \left[ \tfrac{1}{2} f(x_0) + f(x_1) + \cdots + f(x_{n-1}) + \tfrac{1}{2} f(x_n) \right],
+\]
+with error $-\frac{(b - a) h^2}{12} f''(\xi)$ for some $\xi \in (a, b)$. For even $n = 2m$, Simpson's rule and its error read
+\begin{gather}
+S_h(f) = \frac{h}{3} \Bigl[ f(x_0) + 4 \sum_{i=1}^{m} f(x_{2i-1}) + 2 \sum_{i=1}^{m-1} f(x_{2i}) + f(x_{2m}) \Bigr], \\
+\int_a^b f(x) \, \mathrm{d}x - S_h(f) = -\frac{(b - a) h^4}{180} f^{(4)}(\xi).
+\end{gather}
+Simpson's rule is also one step of Richardson extrapolation: $S_{h} = T_{h} + (T_{h} - T_{2h})/3$.
+
+As a test take $I = \int_0^1 e^{-x^2} \, \mathrm{d}x \approx 0.746824$. With $n = 10$ the trapezoidal rule gives 0.746211, a relative error of 0.08\%, while Simpson's rule gives 0.746825, accurate to about $10^{-6}$.
+
+Gaussian quadrature lets the nodes move as well. With $x_1, \ldots, x_n$ the roots of the Legendre polynomial $P_n$ and suitable positive weights $w_i$,
+\begin{equation}
+\int_{-1}^{1} f(x) \, \mathrm{d}x = \sum_{i=1}^{n} w_i f(x_i) + \frac{2^{2n+1} (n!)^4}{(2n + 1) \bigl[ (2n)! \bigr]^3} \, f^{(2n)}(\xi),
+\end{equation}
+so the rule is exact for all polynomials of degree $\leq 2n - 1$; a general interval $[a, b]$ is handled by the affine change of variables $t = \frac{b - a}{2} x + \frac{a + b}{2}$. The two-point rule, with nodes $\pm 1/\sqrt{3}$ and weights $w_1 = w_2 = 1$, already gets $I$ to within $2.3 \cdot 10^{-4}$, and three points (nodes $0, \pm\sqrt{3/5}$, weights $\frac{8}{9}, \frac{5}{9}$) to within $10^{-5}$ --- using three function values instead of eleven.
+
+\emph{Exercise.} Read pages 112--118 of the script and verify that the two-point Gauss rule integrates $1, x, x^2, x^3$ exactly but not $x^4$.
+
+\end{document}

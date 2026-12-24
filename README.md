@@ -100,6 +100,22 @@ Each page is also read once, after PDF.js has drawn it. That takes 5 to 7 ms on 
 - **Touch.** Long-press selection uses the system handles.
 - **Clean copy.** Rejoins hyphenated words and wrapped lines, and repairs ligatures and split accents.
 
+## Formulas as LaTeX (experimental)
+
+Off unless you ask for it. Selecting a fraction and copying it then gives `\frac{x}{y}`, as `$…$` inside a line and `$$…$$` on its own.
+
+```js
+import { latexCopy } from "textglide/latex";
+
+const pdf = await pdfjsLib.getDocument({ url, fontExtraProperties: true }).promise; // the option is needed
+attachTextglide(viewer, { textWriter: latexCopy({ getPage: (n) => pdf.getPage(n) }) });
+```
+
+- It uses the MathML in the PDF where there is some, and otherwise works the formula out from where its letters and lines stand. There is no model and nothing to download.
+- A formula it does not fully understand copies as characters, as without this option.
+- A selection of whole symbols copies exactly that part. One that cuts through a fraction, root or matrix copies as characters.
+- It adds 32 KB (gzipped), only for those who import it. [How often it is right](https://github.com/exezbcz/textglide/blob/main/bench/README.md#formulas).
+
 ## Theming
 
 ```css
@@ -134,7 +150,7 @@ Set `marginMarkers: true` to add a thin bar in the margin, in `--textglide-bar-c
 
 ## Known gaps
 
-- Formulas copy as characters, not LaTeX, and the parts of a fraction can come out in the wrong order. Dragging across a fraction can briefly step back a few characters.
+- Without the [LaTeX option](#formulas-as-latex-experimental), formulas copy as characters, and the parts of a fraction can come out in the wrong order. Dragging across a fraction can briefly step back a few characters.
 - A real hyphen at the end of a line is lost when the word is rejoined, so "full-width" can paste as "fullwidth".
 - Paragraph breaks in copied text are worked out from spacing. In math-heavy PDFs one can go missing.
 - Landscape pages with two columns are sometimes read straight across.

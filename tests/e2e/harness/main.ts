@@ -9,11 +9,13 @@
  *   virtual  1: mount only pages that intersect the viewport, unmount the rest
  *   hidden   1: the scroller is display:none until `h.show()`
  *   viewercopy  1: add the `copy` handler PDF.js's TextLayerBuilder puts on every text layer
+ *   latex    1: copy formulas as LaTeX | noextra: the same, with PDF.js not asked for its fonts' details
  *   pages    comma-separated pages to mount at first (default: all)
  */
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { createPdfSelection, type DocumentSelection } from "textglide";
+import { latexCopy } from "textglide/latex";
 import "textglide/styles.css";
 import { SYNTHETIC, type SyntheticPage } from "./synthetic.ts";
 
@@ -47,8 +49,10 @@ const log = (type: EventLog["type"], sel: DocumentSelection | null) =>
     focus: sel ? `${sel.focus.page}:${sel.focus.runIndex}:${sel.focus.offset}` : null,
   });
 
+const latex = params.get("latex");
 const ctrl = createPdfSelection({
   scroller,
+  textWriter: latex ? latexCopy({ getPage: (n) => pdf?.getPage(n) }) : undefined,
   onChange: (s) => log("change", s),
   onComplete: (s) => log("complete", s),
   onClear: () => log("clear", null),
@@ -345,7 +349,7 @@ const h = {
     if (synthetic) pageCount = synthetic.length;
     else {
       const data = await (await fetch(`/samples/${docName}.pdf`)).arrayBuffer();
-      pdf = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+      pdf = await pdfjs.getDocument({ data: new Uint8Array(data), fontExtraProperties: latex === "1" }).promise;
       pageCount = pdf.numPages;
     }
     for (let n = 1; n <= pageCount; n++) {

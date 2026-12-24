@@ -1,0 +1,166 @@
+\documentclass[12pt]{article}
+\usepackage{times}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+
+\numberwithin{equation}{section}
+\setcounter{section}{8}
+
+\begin{document}
+
+\begin{center}
+  {\Large\bfseries PHYS 2110 Classical Mechanics --- Lecture 9}\\[6pt]
+  {\large Forced oscillations and resonance}\\[4pt]
+  Notes for the week of 4 November 2024
+\end{center}
+
+\bigskip
+
+\noindent These notes follow the lecture closely. Section and equation numbers carry the lecture number. The material is covered in most mechanics textbooks; the treatment in Ch.~23 of the Feynman lectures (1963) is still one of the clearest.
+
+\section{The damped, driven harmonic oscillator}
+
+\subsection{Equation of motion}
+
+A block of mass $m$ on a spring of stiffness $k$ moves in a viscous medium that exerts a drag force $-b\dot{x}$, and is pushed by an external force $F(t) = F_0 \cos\omega t$. Newton's second law gives the second-order linear ODE
+\begin{equation}\label{eq:newton}
+  m\ddot{x} + b\dot{x} + kx = F_0 \cos\omega t .
+\end{equation}
+It is convenient to divide by $m$ and to introduce the natural frequency and the damping constant,
+\[
+  \omega_0 = \sqrt{\frac{k}{m}}, \qquad \gamma = \frac{b}{2m} .
+\]
+With $f_0 = F_0/m$ the equation takes the standard form
+\begin{equation}\label{eq:standard}
+  \ddot{x} + 2\gamma\dot{x} + \omega_0^2 x = f_0 \cos\omega t .
+\end{equation}
+\textit{Check of units:} both $\gamma$ and $\omega_0$ are measured in $\mathrm{s}^{-1}$, and $f_0$ in $\mathrm{m\,s^{-2}}$, so every term in \eqref{eq:standard} has units of acceleration.
+
+Because \eqref{eq:standard} is linear, its general solution is $x = x_h + x_p$, where $x_h$ solves the homogeneous equation ($f_0 = 0$) and $x_p$ is any particular solution. We treat the two parts in turn.
+
+\subsection{Free damped motion}
+
+\paragraph{Step 1: characteristic equation.} Substituting the trial solution $x = e^{rt}$ into \eqref{eq:standard} with $f_0 = 0$ and cancelling $e^{rt} \neq 0$ gives
+\begin{align*}
+  r^2 + 2\gamma r + \omega_0^2 &= 0 \\
+  \Longrightarrow \qquad r_{\pm} &= -\gamma \pm \sqrt{\gamma^2 - \omega_0^2} .
+\end{align*}
+
+\paragraph{Step 2: the three cases.} The sign of $\gamma^2 - \omega_0^2$ decides the behaviour. Writing $\omega_d = \sqrt{\omega_0^2 - \gamma^2}$ for the damped frequency,
+\begin{equation}\label{eq:cases}
+  x_h(t) =
+  \begin{cases}
+    e^{-\gamma t}\bigl(A\cos\omega_d t + B\sin\omega_d t\bigr), & \gamma < \omega_0 \quad \text{(underdamped)},\\
+    (A + Bt)\,e^{-\gamma t}, & \gamma = \omega_0 \quad \text{(critically damped)},\\
+    A e^{r_+ t} + B e^{r_- t}, & \gamma > \omega_0 \quad \text{(overdamped)}.
+  \end{cases}
+\end{equation}
+In every case $x_h(t) \to 0$ as $t \to \infty$, which is why $x_h$ is called the \emph{transient}. In the underdamped case the amplitude decays like $e^{-\gamma t}$, so $1/\gamma$ is the decay time of the amplitude.
+
+\paragraph{Step 3: energy.} The mechanical energy is $E = \tfrac12 m\dot{x}^2 + \tfrac12 kx^2$. Differentiating and using \eqref{eq:newton} with $F_0 = 0$,
+\begin{align*}
+  \frac{dE}{dt} &= m\dot{x}\ddot{x} + kx\dot{x} = \dot{x}\,(m\ddot{x} + kx) \\
+                &= \dot{x}\,(-b\dot{x}) = -b\dot{x}^2 \leq 0 .
+\end{align*}
+Averaged over one cycle of a weakly damped oscillation, $E(t) \approx E(0)\, e^{-2\gamma t}$: the energy decays twice as fast as the amplitude.
+
+\subsection{Steady-state response}\label{sec:steady}
+
+The most efficient route to $x_p$ uses complex numbers.
+
+\paragraph{Step 1: complexify.} Consider the complex equation
+\begin{equation}\label{eq:complex}
+  \ddot{z} + 2\gamma\dot{z} + \omega_0^2 z = f_0 e^{i\omega t} .
+\end{equation}
+Since the coefficients are real, the real part $x = \operatorname{Re} z$ of any solution solves \eqref{eq:standard}.
+
+\paragraph{Step 2: trial solution.} Try $z = A e^{i\omega t}$ with a complex constant $A$. Then $\dot{z} = i\omega z$ and $\ddot{z} = -\omega^2 z$, and \eqref{eq:complex} becomes
+\[
+  \bigl(\omega_0^2 - \omega^2 + 2i\gamma\omega\bigr) A = f_0
+  \qquad \Longrightarrow \qquad
+  A = \frac{f_0}{\omega_0^2 - \omega^2 + 2i\gamma\omega} .
+\]
+
+\paragraph{Step 3: polar form.} Write $A = |A|\, e^{-i\delta}$. Taking the modulus and the argument of the denominator,
+\begin{equation}\label{eq:amplitude}
+  |A| = \frac{f_0}{\sqrt{(\omega_0^2 - \omega^2)^2 + 4\gamma^2\omega^2}}, \qquad
+  \tan\delta = \frac{2\gamma\omega}{\omega_0^2 - \omega^2} .
+\end{equation}
+
+\paragraph{Step 4: take the real part.} The steady-state solution is
+\[
+  x_p(t) = \operatorname{Re}\bigl(|A| e^{i(\omega t - \delta)}\bigr) = |A| \cos(\omega t - \delta) .
+\]
+The phase lag $\delta$ runs from $0$ at low frequency, through $\pi/2$ at $\omega = \omega_0$, to $\pi$ at high frequency. A common mistake is to use $\arctan$ blindly in \eqref{eq:amplitude}: for $\omega > \omega_0$ the denominator is negative and $\delta$ lies in the second quadrant.
+
+\subsection{Resonance and the quality factor}\label{sec:resonance}
+
+The amplitude \eqref{eq:amplitude} is largest where $D(\omega) = (\omega_0^2 - \omega^2)^2 + 4\gamma^2\omega^2$ is smallest. Setting the derivative to zero,
+\begin{align*}
+  \frac{dD}{d\omega} &= -4\omega(\omega_0^2 - \omega^2) + 8\gamma^2\omega = 0 \\
+  \Longrightarrow \qquad \omega_R &= \sqrt{\omega_0^2 - 2\gamma^2},
+\end{align*}
+provided $\gamma < \omega_0/\sqrt{2}$; for stronger damping the amplitude decreases monotonically with $\omega$. Substituting back gives $D(\omega_R) = 4\gamma^2(\omega_0^2 - \gamma^2)$, hence
+\begin{equation}\label{eq:amax}
+  |A|_{\max} = \frac{f_0}{2\gamma\sqrt{\omega_0^2 - \gamma^2}} \approx \frac{f_0}{2\gamma\omega_0} \quad \text{for } \gamma \ll \omega_0 .
+\end{equation}
+
+The sharpness of the resonance is measured by the \emph{quality factor}
+\begin{equation}\label{eq:Q}
+  Q = \frac{\omega_0}{2\gamma} .
+\end{equation}
+Comparing \eqref{eq:amax} with the static deflection $f_0/\omega_0^2 = F_0/k$ shows that, for weak damping, the amplitude at resonance is about $Q$ times the static one. The time-averaged power delivered by the driving force is
+\[
+  \langle P \rangle = \frac{m f_0^2}{2}\,\frac{2\gamma\omega^2}{(\omega_0^2 - \omega^2)^2 + 4\gamma^2\omega^2} .
+\]
+Near resonance, $\omega_0^2 - \omega^2 \approx 2\omega_0(\omega_0 - \omega)$, and the power curve becomes a Lorentzian,
+\[
+  \langle P \rangle \approx \frac{m f_0^2}{4}\,\frac{\gamma}{(\omega - \omega_0)^2 + \gamma^2},
+\]
+whose full width at half maximum is $\Delta\omega = 2\gamma$. Thus $Q \approx \omega_0/\Delta\omega$, a form often used to measure $Q$ experimentally.
+
+\subsection{Worked example}
+
+\noindent\textbf{Problem.} A mass $m = 0.20$~kg hangs on a spring with $k = 80$~N/m, in oil giving $b = 0.40$~kg/s. It is driven by $F_0 = 0.50$~N. Find (a) $\omega_0$, $\gamma$ and $Q$; (b) the fraction of energy lost per cycle without driving; (c) the resonance frequency and maximum amplitude; (d) the amplitude and phase at $\omega = 15$~rad/s.
+
+\medskip\noindent\textbf{Solution.}
+(a) From the definitions,
+\[
+  \omega_0 = \sqrt{\frac{80\ \mathrm{N/m}}{0.20\ \mathrm{kg}}} = 20\ \mathrm{rad/s}, \qquad
+  \gamma = \frac{0.40\ \mathrm{kg/s}}{2 \times 0.20\ \mathrm{kg}} = 1.0\ \mathrm{s}^{-1}, \qquad
+  Q = \frac{20}{2 \times 1.0} = 10 .
+\]
+Since $\gamma < \omega_0$, the oscillator is underdamped.
+
+(b) The damped frequency is $\omega_d = \sqrt{400 - 1}\ \mathrm{s^{-1}} \approx 19.97$~rad/s, so one period lasts $T_d = 2\pi/\omega_d \approx 0.315$~s. Over one period the energy is multiplied by $e^{-2\gamma T_d} = e^{-0.629} \approx 0.533$, i.e.\ about 47\% is lost per cycle. (The often-quoted estimate $2\pi/Q \approx 63\%$ is only accurate for $Q \gg 10$.)
+
+(c) By the result of Section~\ref{sec:resonance},
+\[
+  \omega_R = \sqrt{400 - 2 \times 1.0^2}\ \mathrm{s^{-1}} \approx 19.95\ \mathrm{rad/s},
+  \qquad
+  |A|_{\max} = \frac{2.5\ \mathrm{m\,s^{-2}}}{2 \times 1.0 \times 19.97\ \mathrm{s^{-2}}} \approx 6.26\ \mathrm{cm},
+\]
+where $f_0 = F_0/m = 2.5\ \mathrm{m\,s^{-2}}$. The static deflection is $F_0/k = 6.25$~mm, so the ratio is $10.0 \approx Q$, as expected.
+
+(d) At $\omega = 15$~rad/s,
+\begin{align*}
+  (\omega_0^2 - \omega^2)^2 + 4\gamma^2\omega^2 &= (400 - 225)^2 + 4\,(1.0)^2\,(15)^2 \ \mathrm{s^{-4}} \\
+  &= 30\,625 + 900 = 31\,525\ \mathrm{s^{-4}}, \\
+  |A| &= \frac{2.5\ \mathrm{m\,s^{-2}}}{\sqrt{31\,525}\ \mathrm{s^{-2}}} \approx 1.41 \times 10^{-2}\ \mathrm{m}, \\
+  \delta &= \arctan\frac{2 \times 1.0 \times 15}{175} = \arctan 0.171 \approx 0.170\ \mathrm{rad} \approx 9.7^\circ .
+\end{align*}
+Here $\omega < \omega_0$, so the principal value of $\arctan$ is correct. Driving 25\% below resonance gives an amplitude of only 1.41~cm, less than a quarter of the peak value.
+
+\medskip\noindent\textbf{Remark.} After the drive is switched on, the transient \eqref{eq:cases} dies out on the time scale $1/\gamma = 1$~s. After 5~s its amplitude has fallen to $e^{-5} \approx 0.7\%$ of the initial value, and the motion is indistinguishable from the steady state.
+
+\subsection{Exercises}
+
+\begin{enumerate}
+  \item Show that for $\gamma \geq \omega_0/\sqrt{2}$ the amplitude $|A(\omega)|$ in \eqref{eq:amplitude} is a decreasing function of $\omega$ on $[0, \infty)$.
+  \item Verify directly that $x(t) = (A + Bt)e^{-\omega_0 t}$ solves $\ddot{x} + 2\omega_0\dot{x} + \omega_0^2 x = 0$.
+  \item A series RLC circuit obeys $L\ddot{q} + R\dot{q} + q/C = V_0\cos\omega t$. Identify $\omega_0$, $\gamma$ and $Q$ in terms of $L$, $R$ and $C$, and evaluate $Q$ for $L = 10$~mH, $C = 1\ \mu\mathrm{F}$ and $R = 20\ \Omega$.
+  \item Starting from $\langle P \rangle = b\,\langle \dot{x}^2 \rangle$, derive the expression for the average power given in Section~\ref{sec:resonance}.
+\end{enumerate}
+
+\end{document}

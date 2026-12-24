@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { CheckCircle, XCircle } from "@phosphor-icons/react";
 import { createPdfSelection, type PdfSelectionController } from "textglide";
+import { latexCopy } from "textglide/latex";
 import { renderPdfPageToDom, type LoadedPdf } from "./pdfRenderer";
 import { cn, Panel, Shell } from "./ui/tuffui";
 
@@ -72,6 +73,8 @@ export function PdfPane({
 }) {
   const [controller, setController] = useState<PdfSelectionController | null>(null);
   const [room, setRoom] = useState({ width: 0, height: 0 });
+  const document = useRef<LoadedPdf["doc"]>(null);
+  document.current = pdf?.doc ?? null;
 
   useEffect(() => {
     const scroller = scrollerRef.current!;
@@ -91,7 +94,10 @@ export function PdfPane({
 
   useEffect(() => {
     if (side !== "textglide") return;
-    const next = createPdfSelection({ scroller: scrollerRef.current! });
+    const next = createPdfSelection({
+      scroller: scrollerRef.current!,
+      textWriter: latexCopy({ getPage: (n) => document.current?.getPage(n) }),
+    });
     setController(next);
     return () => {
       next.destroy();
