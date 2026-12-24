@@ -156,16 +156,43 @@ function findHorizontalCut(runs: readonly InternalRun[], medianEm: number): numb
   return bestCut;
 }
 
-/** An amount, a year or a share, maybe with a unit: "1,234 CZK", "(12.5%)", "–". */
-const isFigure = ({ text }: InternalRun) =>
-  /^\s*(?:(?:\p{Lu}{3}\s)?[^\p{L}\p{N}]*\p{Nd}|[-–—]\s*$)/u.test(text) && text.replace(/[^\p{L}]/gu, "").length <= 4;
+const lettersOf = (text: string) => text.replace(/[^\p{L}]/gu, "").length;
 
-/** Whether one side holds figures that belong to the words beside them, as in a balance sheet. That is a table, not a column. */
-function holdsFigures(side: readonly InternalRun[], words: readonly InternalRun[]): boolean {
-  const matched = side.filter(
-    (run) => isFigure(run) && words.some(({ rect }) => overlap1d(rect.y, rectBottom(rect), run.rect.y, rectBottom(run.rect)) > run.rect.height * 0.5),
-  );
-  return matched.length >= side.length * 0.75;
+/** An amount, a year or a share, maybe with a unit: "1,234 CZK", "(12.5%)", "–", but not an exercise: "3. 4 + 5 =". */
+const isFigure = ({ text }: InternalRun) =>
+  /^(?:(?:\p{Lu}{3}\s)?[^\p{L}\p{N}]*\p{Nd}|[-–—]$)/u.test(text.trim()) && !/\d\s*=|\d\s+[+×÷]\s+\d|__/u.test(text) && lettersOf(text) <= 4;
+
+/** The currency or the unit of an amount, in a run of its own. */
+const isUnit = ({ text }: InternalRun) => /^\s*(?:[\p{Sc}%‰]|\p{Lu}{3}|Kč|zł|Ft|kr\.?)\s*$/u.test(text);
+
+/**
+ * Whether one side holds figures that belong to the words beside them, as in a balance sheet. That is a table, not two
+ * columns. Prose beside a table of numbers is two columns: its lines are long and fill their side, and labels don't.
+ */
+function holdsFigures(side: readonly InternalRun[], words: readonly InternalRun[], medianEm: number): boolean {
+  const figures = side.filter(isFigure).sort((a, b) => a.rect.y - b.rect.y);
+  const needed = Math.max(1, (side.length - Math.min(figures.length, side.filter(isUnit).length)) * 0.75);
+  if (figures.length < needed) return false;
+  const bands: Array<[number, number]> = [];
+  for (const { rect } of [...words].sort((a, b) => a.rect.y - b.rect.y)) {
+    const last = bands.at(-1);
+    if (last && rect.y <= last[1]) last[1] = Math.max(last[1], rectBottom(rect));
+    else bands.push([rect.y, rectBottom(rect)]);
+  }
+  let band = 0;
+  const matched = figures.filter(({ rect }) => {
+    while (band < bands.length - 1 && bands[band][1] <= rect.y) band++;
+    return bands.slice(band, band + 2).some(([from, to]) => overlap1d(from, to, rect.y, rectBottom(rect)) > rect.height * 0.5);
+  });
+  if (matched.length < needed) return false;
+  const { width } = unionRects(words.map((run) => run.rect));
+  if (width < medianEm * 20) return true;
+  const lines = buildProvisionalLines(words, medianEm);
+  const full = lines.filter((line) => {
+    const prose = line.runs.filter((run) => !isFigure(run) && !/(?:\.\s?){4}/u.test(run.text));
+    return prose.reduce((sum, run) => sum + run.rect.width, 0) > width * 0.8;
+  });
+  return full.length <= lines.length * 0.5;
 }
 
 function findColumnCut(runs: readonly InternalRun[], medianEm: number): number | null {
@@ -208,7 +235,7 @@ function findColumnCut(runs: readonly InternalRun[], medianEm: number): number |
 
     const yOverlap = overlap1d(leftBox.y, rectBottom(leftBox), rightBox.y, rectBottom(rightBox));
     if (yOverlap < medianEm * 2.0) continue;
-    if (holdsFigures(rightRuns, leftRuns) || holdsFigures(leftRuns, rightRuns)) continue;
+    if (holdsFigures(rightRuns, leftRuns, medianEm) || holdsFigures(leftRuns, rightRuns, medianEm)) continue;
 
     const balance = Math.min(leftBox.width, rightBox.width) / Math.max(leftBox.width, rightBox.width);
     const score = gap * (0.5 + balance);
@@ -381,6 +408,35 @@ function isRtlLine(runs: readonly InternalRun[]): boolean {
   return rtl > 0 && rtl > runs.filter((r) => r.rtl || /\p{L}/u.test(r.text)).length / 2;
 }
 
+/**
+ * Numbers and foreign words inside of a line from right to left run from left to right, also when they come in pieces.
+ * Takes the runs of such a line from the right.
+ */
+function turnForeignParts(runs: readonly InternalRun[], medianEm: number): InternalRun[] {
+  // Any other sign at either end belongs to the text around it: a full stop, a bracket, the hyphen of "ב-2024"
+  const isPart = (run: InternalRun) => /[\p{L}\p{N}%‰°$€£]/u.test(run.text);
+  const out: InternalRun[] = [];
+  for (let from = 0, end = 0; from < runs.length; from = end) {
+    end = from + 1;
+    if (runs[from].rtl) {
+      out.push(runs[from]);
+      continue;
+    }
+    // What follows a foreign word goes with it, as in "iPhone 15". Numbers alone only do without a space
+    let to = end;
+    while (end < runs.length && !runs[end].rtl) end++;
+    for (let k = from; k < end; k++) if (/\p{L}/u.test(runs[k].text)) to = k + 1;
+    for (let start = from; start < end; start = to, to++) {
+      while (to < end && runs[to - 1].rect.x - rectRight(runs[to].rect) < medianEm * 0.12) to++;
+      let [first, last] = [start, to];
+      while (first < last && !isPart(runs[first])) first++;
+      while (last > first && !isPart(runs[last - 1])) last--;
+      for (const part of [runs.slice(start, first), runs.slice(first, last).reverse(), runs.slice(last, to)]) for (const run of part) out.push(run);
+    }
+  }
+  return out;
+}
+
 const LONE_ACCENT_RE = /^\s*[ˇ´˚¨ˆ˜`¯]\s*$/u;
 
 /**
@@ -392,7 +448,9 @@ function startInLine(run: InternalRun, line: readonly InternalRun[]): number {
   if (!LONE_ACCENT_RE.test(run.text)) return x;
   let base = -Infinity;
   for (const { rect, text } of line) {
-    const firstLetter = Math.min(rect.width, (rect.width / text.length) * 1.8);
+    // Letters are about as wide as each other, capitals, "m" and "w" wider, and signs and spaces half as wide
+    const letters = [...text].reduce((sum, sign) => sum + (/\p{L}/u.test(sign) ? 1 : 0.5), 0);
+    const firstLetter = Math.min(rect.width, (rect.width / letters) * (/^[\p{Lu}mw]/u.test(text) ? 1.4 : 1.2));
     if (rect.x > base && rect.x < x && x + width / 2 < rect.x + firstLetter && /^\p{L}/u.test(text)) base = rect.x;
   }
   return base > -Infinity ? base - 1e-9 : x;
@@ -535,12 +593,13 @@ function clusterBlockLines(
     const rtlMajority = isRtlLine(cluster.runs);
     const is270 = readsUpward(cluster.runs);
     const starts = new Map(cluster.runs.map((r) => [r, startInLine(r, cluster.runs)]));
-    return cluster.runs.sort((a, b) => {
+    const sorted = cluster.runs.sort((a, b) => {
       if (vertical) {
         return is270 ? b.rect.y - a.rect.y || a.rect.x - b.rect.x : a.rect.y - b.rect.y || a.rect.x - b.rect.x;
       }
       return rtlMajority ? b.rect.x - a.rect.x || a.rect.y - b.rect.y : starts.get(a)! - starts.get(b)! || a.rect.y - b.rect.y;
     });
+    return rtlMajority && !vertical ? turnForeignParts(sorted, medianEm) : sorted;
   });
 }
 
@@ -579,6 +638,7 @@ function groupBracketedRows(runs: InternalRun[], medianEm: number): InternalRun[
   const taken = new Set<InternalRun>();
 
   for (const open of openers) {
+    if (open.runs.some((r) => taken.has(r))) continue;
     let close: BracketStack | null = null;
     for (const c of closers) {
       if (c.runs.some((r) => taken.has(r)) || c.rect.x < rectRight(open.rect) - medianEm * 0.3) continue;
@@ -635,9 +695,11 @@ function limitsBeside(
     if (!row.size) return limits;
     // Take in the parts of a limit wider than its operator. Any text it touches is the line it belongs to.
     let box = unionRects([...row].map((r) => r.rect));
-    // Forth and back until nothing is added, so that a long row takes two rounds and not one for each part
-    for (let size = 0, step = 1; size !== row.size; step = -step) {
+    // Forth and back until nothing is added, so that a long row takes two rounds and not one for each part.
+    // What takes many more is no limit
+    for (let size = 0, step = 1, round = 0; size !== row.size; step = -step) {
       size = row.size;
+      if (++round > 20) return limits;
       for (let i = step > 0 ? 0 : runs.length - 1; i >= 0 && i < runs.length; i += step) {
         const { rect } = runs[i];
         if (row.has(runs[i]) || runs[i].hanging) continue;
@@ -844,6 +906,8 @@ export function buildPageLayout(
       let stitchedText = "";
       let prevRunRect: NormalizedRect | null = null;
       const rtlLine = isRtlLine(lineRuns);
+      /** Where the part before starts, which is several runs when they run from left to right. */
+      let partLeft = lineRuns[0].rect.x;
 
       for (let k = 0; k < lineRuns.length; k++) {
         const r = lineRuns[k];
@@ -859,7 +923,13 @@ export function buildPageLayout(
           } else {
             // An accent and the letter below it are one letter
             const x = LONE_ACCENT_RE.test(r.text) ? Math.min(r.rect.x, lineRuns[k + 1]?.rect.x ?? 1) : r.rect.x;
-            gap = rtlLine ? prevRunRect.x - rectRight(r.rect) : x - rectRight(prevRunRect);
+            gap = x - rectRight(prevRunRect);
+            if (rtlLine && r.rect.x <= prevRunRect.x) {
+              let last = k;
+              while (last + 1 < lineRuns.length && lineRuns[last + 1].rect.x > lineRuns[last].rect.x) last++;
+              gap = partLeft - rectRight(lineRuns[last].rect);
+              partLeft = r.rect.x;
+            }
           }
         }
 

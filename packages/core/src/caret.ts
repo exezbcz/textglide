@@ -77,9 +77,12 @@ export function caretInRun(
   const centers = rects.map((r) => (r.x + r.width / 2) * axisX + (r.y + r.height / 2) * axisY);
   let nearest = 0;
   let bestDist = Infinity;
+  let [from, to] = [Infinity, -Infinity];
   for (let i = 0; i < rects.length; i++) {
     const half = (Math.abs(axisX) * rects[i].width + Math.abs(axisY) * rects[i].height) / 2;
     const dist = Math.max(0, Math.abs(centers[i] - target) - half);
+    from = Math.min(from, centers[i] - half);
+    to = Math.max(to, centers[i] + half);
     if (dist < bestDist) {
       bestDist = dist;
       nearest = i;
@@ -89,7 +92,8 @@ export function caretInRun(
   const fromPrev = nearest > 0 ? center - centers[nearest - 1] : Infinity;
   const toNext = nearest < centers.length - 1 ? centers[nearest + 1] - center : Infinity;
   const backwards = (Math.abs(fromPrev) < Math.abs(toNext) ? fromPrev : toNext) < 0;
-  const bestIdx = nearest + (target > center !== backwards ? 1 : 0);
+  // Past either end is all of it, also when a number stands there that runs the other way
+  const bestIdx = target < from ? 0 : target > to ? rects.length : nearest + (target > center !== backwards ? 1 : 0);
 
   return {
     page,

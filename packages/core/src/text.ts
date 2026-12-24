@@ -99,6 +99,8 @@ const DOTLESS_BASE: Record<string, string> = {
 // Acute accent only combines with vowels/consonants that legitimately take acute (avoids turning English `it´s` into `itś`!)
 const ACUTE_BASES = new Set("AEIOUYaeiouyCcLlNnRrSsZz\u0131");
 const ENGLISH_APOSTROPHE_RE = /([A-Za-z])\u00B4([stmd]|re|ve|ll)(?![A-Za-z])/gu;
+/** Those that are no words of another language with an accent: "it´s", but not the Polish "co´s". */
+const SURE_APOSTROPHE_RE = /(?<!\p{L})(it|that|what|s?he|t?here|who|let|how|where|I|you|we|they|[A-Za-z]+(?=\u00B4(?:re|ve|ll))|[A-Za-z]*n(?=\u00B4t))\u00B4(s|t|m|d|re|ve|ll)(?!\p{L})/giu;
 // Formulas have their hats on Greek letters and ℓ too
 const SPLIT_ACCENT_BEFORE_RE = /([\u02C7\u00B4\u02DA\u00A8\u02C6\u02DC\u00AF])([A-Za-z\u0131\u0237]|(?<=[\u02C6\u02DC\u00AF])[Α-Ωα-ωϕϑϵℓ])/gu;
 const SPLIT_ACCENT_AFTER_RE = /([A-Za-z\u0131\u0237])([\u02DA\u00A8]|[\u02C7\u00B4\u02C6\u02DC\u00AF](?![A-Za-z\u0131\u0237]))/gu;
@@ -114,6 +116,7 @@ export function normalizePdfText(text: string): string {
   let out = text.replace(LIGATURE_RE, (m) => LIGATURE_MAP[m] ?? m);
   // Preserve acute used as apostrophe in English contractions (e.g. "it´s" -> "it's")
   // unless other letters have theirs apart too, as in "by´c": then "co´s" is no contraction either
+  out = out.replace(SURE_APOSTROPHE_RE, "$1'$2");
   if (!/\p{L}\u00B4(?!(?:s|t|m|d|re|ve|ll)(?!\p{L}))[aceilnorsuyz]/u.test(out)) out = out.replace(ENGLISH_APOSTROPHE_RE, "$1'$2");
   // 1. Between a vowel and a consonant two dots belong to the vowel: "Universita¨t"
   out = out.replace(/([AEIOUaeiou])\u00A8(?=[B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z])/gu, (_, base: string) => accented(base, "\u00A8")!);
@@ -200,19 +203,36 @@ export type ExtractTextOptions = {
 const CJK_END_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]$/u;
 const CJK_START_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]/u;
 
-/** Two lines of one paragraph as one. */
-function joinLines(before: string, next: string, dehyphenate: boolean): string {
+/**
+ * Whether the hyphen at the end of a line waits for a later word, as in "pre- and post-training". Few words end in
+ * "and", but many in "or" and "to", so those need the later word to have a hyphen too: "first- or second-order".
+ */
+function isSuspended(before: string, line: string): boolean {
+  if (!/[\p{L}\p{N}]\p{M}*[-\u2010]$/u.test(before.slice(-8))) return false;
+  if (/^(?:and|und|oder|bis)(?!\S)/u.test(line)) return true;
+  // Nobody breaks a word after one letter or a number
+  const short = /(?:^|[^\p{L}\p{M}])(?:\p{L}|\p{N}+)[-\u2010]$/u.test(before.slice(-12));
+  return (short ? /^(?:or|to)\s/u : /^(?:or|to)\s+[\p{L}\p{N}]+[-\u2010]\p{L}/u).test(line);
+}
+
+/** Two lines of one paragraph as one. `next` may be only the first part of `line`. */
+function joinLines(before: string, next: string, dehyphenate: boolean, line = next): string {
   // Some programs write the space of the line break as well: "algo- "
   const text = /[\p{L}\p{N}]\p{M}*[-\u2010\u00AD]\s+$/u.test(before.slice(-12)) ? before.trimEnd() : before;
   // A soft hyphen is there for the line break alone
   if (dehyphenate && text.endsWith("\u00AD") && /^[\p{L}\p{N}]/u.test(next)) return text.slice(0, -1) + next;
-  // As in "pre- and post-training"
-  if (/^(?:and|or|to|und|oder|bis)\s/u.test(next) && /[\p{L}\p{N}][-\u2010]$/u.test(text.slice(-4))) return `${text} ${next}`;
+  if (isSuspended(text, line)) return `${text} ${next}`;
   if (dehyphenate && endsWithLowerHyphen(text) && /^\p{Ll}/u.test(next)) return text.slice(0, -1) + next;
   // A hyphen that stays belongs to the word, as in "p-value", "COVID-19" or "1990-1995"
   const compound = dehyphenate && /[\p{L}\p{N}]\p{M}*[-\u2010]$/u.test(text.slice(-8)) && /^[\p{L}\p{N}]/u.test(next);
   const chinese = CJK_END_RE.test(text.slice(-2)) && CJK_START_RE.test(next);
   return text + (!text || compound || chinese || endsWithWhitespace(text) || /^\s/u.test(next) ? "" : " ") + next;
+}
+
+/** The text of a line from a run on, across the runs it is cut into. */
+function restOfLine(layout: PageLayout, run: LayoutRun, from: number): string {
+  const { runIndices, runStarts, stitchedText } = layout.lines[run.lineId];
+  return stitchedText.slice(runStarts[runIndices.indexOf(run.runIndex)] + from).trimStart();
 }
 
 /**
@@ -270,7 +290,7 @@ export function extractSliceText(
             nextBlock && nextLine ? nextLine.rect.x - nextBlock.rect.x >= layout.medianEm * 0.9 : false;
 
           if (isColumnContinuation && !nextIndented && !endsWithSentencePunct(clean.trimEnd())) {
-            clean = joinLines(clean, trimmedPart, dehyphenate);
+            clean = joinLines(clean, trimmedPart, dehyphenate, restOfLine(layout, run, from));
             prevRun = run;
             return;
           }
@@ -292,7 +312,7 @@ export function extractSliceText(
         }
 
         if (!sameLine) {
-          clean = joinLines(clean, part.replace(/^[ \t]+/u, ""), dehyphenate);
+          clean = joinLines(clean, part.replace(/^[ \t]+/u, ""), dehyphenate, restOfLine(layout, run, from));
           prevRun = run;
           return;
         }
