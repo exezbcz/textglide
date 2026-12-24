@@ -21,7 +21,7 @@ export function find(layout, text, { after = false, nth = 0 } = {}) {
 }
 
 /** Everything on a page, or the part between two places. */
-export async function copyPage(pdf, pageNumber, { latex = false, report, layout, from, to } = {}) {
+export async function copyPage(pdf, pageNumber, { latex = false, report, layout, from, to, writer } = {}) {
   layout ??= await layoutOf(pdf, pageNumber);
   const last = layout.runs.length - 1;
   if (last < 0) return "";
@@ -33,8 +33,7 @@ export async function copyPage(pdf, pageNumber, { latex = false, report, layout,
   };
   const plain = () => extractSliceText(layout, range.startRun, range.startOffset, range.endRun, range.endOffset).text;
   if (!latex) return plain();
-  const writer = latexCopy({ getPage: (n) => pdf.getPage(n), onPage: report });
-  await writer.prepare([layout]);
+  if (!writer) await (writer = latexCopy({ getPage: (n) => pdf.getPage(n), onPage: report })).prepare([layout]);
   return writer.write(layout, range, {}) ?? plain();
 }
 
@@ -44,11 +43,15 @@ export async function copyDocument(file) {
   return { source, ...(await copyPdf(file.replace(/\.tex$/u, ".pdf"))) };
 }
 
-/** The text copied from all pages of a PDF, joined as in a selection over all of them. */
+/** The text of all pages of a PDF, copied in one selection over all of them. */
 export async function copyPdf(file, { latex = true } = {}) {
   const pdf = await openPdf(file);
   const pages = [];
-  for (let n = 1; n <= pdf.numPages; n++) pages.push(await copyPage(pdf, n, { latex }));
+  const layouts = [];
+  for (let n = 1; n <= pdf.numPages; n++) layouts.push(await layoutOf(pdf, n));
+  const writer = latex && latexCopy({ getPage: (n) => pdf.getPage(n), maxPages: pdf.numPages });
+  if (writer) await writer.prepare(layouts);
+  for (const layout of layouts) pages.push(await copyPage(pdf, layout.page, { latex, layout, writer }));
   await pdf.loadingTask.destroy();
   return { copied: joinMultiPageText(pages), pages: pages.length };
 }

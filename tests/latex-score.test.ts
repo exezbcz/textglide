@@ -207,3 +207,23 @@ test("a lone dollar spoils only its own paragraph", () => {
   const { correct, wrong } = scoreDocument("Text $a$ and $b$.\n\nMore $c$ and $d$.", "a figure $ here\n\nText $a$ and $b$.\n\nMore $c$ and $d$.");
   assert.deepEqual([correct, wrong], [4, 0]);
 });
+
+test("a crossed out formula is not the formula, and a line in a matrix is a part of it", () => {
+  differ("\\cancel{x}", "x");
+  differ("\\bcancel{x} + 1", "x + 1");
+  same("\\boxed{x}", "x"); // a frame says nothing else
+  const matrix = (columns: string, line = "") => `\\left(\\begin{array}{${columns}} a & b \\\\ ${line} c & d \\end{array}\\right)`;
+  differ(matrix("c|c"), matrix("cc"));
+  differ(matrix("cc", "\\hline"), matrix("cc"));
+  same(matrix("c|c"), matrix("r|l"));
+});
+
+test("a formula in the place of another one is wrong, wherever else it stands", () => {
+  const counts = (source: string, copied: string) => {
+    const { correct, fallback, wrong, repeated } = scoreDocument(source, copied);
+    return { correct, fallback, wrong, repeated };
+  };
+  assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and $x$."), { correct: 1, fallback: 0, wrong: 1, repeated: 0 });
+  assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and y, again $x$, then"), { correct: 1, fallback: 0, wrong: 1, repeated: 0 }, "nobody can tell these two apart, so it counts against us");
+  assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and $y$ and $x$."), { correct: 2, fallback: 0, wrong: 0, repeated: 1 });
+});

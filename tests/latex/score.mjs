@@ -158,7 +158,9 @@ function keys(node) {
       return [`root(${wrap(keys(kids[0]))}, ${wrap(keys(kids[1]))})`];
     case "mtable": {
       // Alignment points split a line of an equation into cells without meaning anything
-      const aligned = /^(0em ?)+$/u.test(node.attrs.columnspacing ?? "") || /^(right left ?)+$/u.test(node.attrs.columnalign ?? "");
+      // Lines between columns and rows, as in an augmented matrix
+      const drawn = ["columnlines", "rowlines"].map((side) => (node.attrs[side] ?? "").split(" ").flatMap((line, i) => (line && line !== "none" ? [i + 1] : [])).join());
+      const aligned = !drawn.some(Boolean) && (/^(0em ?)+$/u.test(node.attrs.columnspacing ?? "") || /^(right left ?)+$/u.test(node.attrs.columnalign ?? ""));
       const rows = kids
         .filter((k) => k.tag === "mtr" || k.tag === "mlabeledtr")
         .map((row) => row.children.filter((c) => c.tag === "mtd").map((cell) => wrap(cell.children.flatMap(keys))))
@@ -169,8 +171,11 @@ function keys(node) {
         });
       while (rows.length && !rows.at(-1)) rows.pop();
       if (rows.length === 1 && !rows[0].includes(" & ")) return kids.flatMap((row) => row.children.flatMap((c) => c.children.flatMap(keys)));
-      return [`table(${rows.join(" // ")})`];
+      return [`table(${rows.join(" // ")})`, ...(drawn.some(Boolean) ? [`lines(${drawn.join(" / ")})`] : [])];
     }
+    case "menclose":
+      // A frame says nothing, but a formula that is crossed out is another one
+      return node.attrs.notation === "box" ? all() : [`${node.attrs.notation}(${wrap(all())})`];
     default:
       return all();
   }
@@ -373,7 +378,8 @@ export function scoreDocument(source, copied) {
       const n = joined(want[i], got, j);
       const m = n ? 0 : joined(got[j], want, i);
       const [di, dj] = n ? [1, n] : [m, 1];
-      if ((n || m) && best[at + di * width + dj] + di > best[at]) {
+      // The first of two that are alike, so that the second one stands where the missing one should
+      if ((n || m) && best[at + di * width + dj] + di >= best[at]) {
         best[at] = best[at + di * width + dj] + di;
         step[2 * at] = di;
         step[2 * at + 1] = dj;
@@ -427,14 +433,16 @@ export function scoreDocument(source, copied) {
   for (const gap of gaps) {
     const bad = gap.got.filter((g) => !known.has(g.key));
     // Nothing tells what the copy of a formula that can't be read should be
-    const n = Math.min(bad.length, gap.want.length);
-    const unjudged = Math.min(bad.length - n, gap.unread.length);
+    const unjudged = Math.max(0, Math.min(bad.length - gap.want.length, gap.unread.length));
+    // One that stands elsewhere too may be a second print of that. In the place of a missing one it counts as wrong
+    const n = Math.min(gap.got.length, gap.want.length);
     wrong += n;
     fallback += gap.want.length - n;
-    extra += bad.length - n - unjudged;
-    repeated += gap.got.length - bad.length;
-    const kind = n ? "wrong" : gap.want.length ? "fallback" : bad.length > unjudged ? "extra" : "";
-    if (kind) problems.push({ kind, source: gap.want.map((a) => a.tex.trim()), copied: (kind === "fallback" ? gap.parts : [...gap.parts, ...bad]).map((g) => g.tex), bad: bad.map((g) => g.tex) });
+    const more = Math.max(0, bad.length - gap.want.length) - unjudged;
+    extra += more;
+    repeated += gap.got.length - n - more - unjudged;
+    const kind = n ? "wrong" : gap.want.length ? "fallback" : more ? "extra" : "";
+    if (kind) problems.push({ kind, source: gap.want.map((a) => a.tex.trim()), copied: (kind === "fallback" ? gap.parts : [...gap.parts, ...gap.got]).map((g) => g.tex), bad: gap.got.map((g) => g.tex) });
   }
   return { formulas: want.length - unread, correct, fallback, wrong, extra, style, repeated, unread, problems };
 }

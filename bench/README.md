@@ -16,9 +16,10 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 81.5 KB | 31.0 KB |
+| textglide (attachTextglide) | 84.5 KB | 32.3 KB |
 | textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 83.4 KB | 31.7 KB |
+| **textglide in total** | 86.4 KB | 33.0 KB |
+| textglide/latex, if you import it | 97.1 KB | 39.1 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -27,7 +28,7 @@ Both scripts write their results into the tables below.
 
 KB is 1,000 bytes.
 
-The option that copies [formulas as LaTeX](#formulas) is not in this table, because nobody gets it without importing `textglide/latex`. It adds about 39 KB gzipped.
+The option that copies [formulas as LaTeX](#formulas) is not in the total, because nobody gets it without importing `textglide/latex`.
 
 ## Speed
 
@@ -98,18 +99,18 @@ npm run bench:latex:papers -- folder --download    # 40 papers from arXiv, 70 MB
 
 | Papers | Formulas | Correct | Characters | Wrong |
 | --- | --: | --: | --: | --: |
-| **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,053 (8.8%) | **273 (2.3%)** |
-| Second set, after fixing what it showed | 12,010 | 10,815 (90.0%) | 1,025 (8.5%) | 170 (1.4%) |
-| First set, before anything was changed | 13,668 | 9,568 (70.0%) | 2,946 (21.6%) | 1,154 (8.4%) |
-| First set, now | 13,668 | 11,788 (86.2%) | 1,758 (12.9%) | 122 (0.9%) |
+| **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,042 (8.7%) | **284 (2.4%)** |
+| Second set, after fixing what it showed | 12,010 | 10,815 (90.0%) | 1,014 (8.4%) | 181 (1.5%) |
+| First set, before anything was changed | 13,668 | 9,575 (70.1%) | 2,881 (21.1%) | 1,212 (8.9%) |
+| First set, now | 13,668 | 11,793 (86.3%) | 1,711 (12.5%) | 164 (1.2%) |
 
-**For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and the table has the same copies after correcting the test. The other rows are flattered, because the reader was improved with those papers.
+**For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and correcting it gave 2.3%. A review later found that the test let some wrong copies pass: a formula in the place of another one, a lost strike-through and a lost line in a matrix. All four rows are measured with the stricter test. The other rows are flattered, because the reader was improved with those papers.
 
-A third of the 273 came from one font, a newer version of newtx that numbers its letters in its own way: *A* was copied as `\mu` and *V* as `\rightharpoondown`. A font whose letters contradict TeX's numbering is now read by the names in the PDF.
+About a third of the 284 came from one font, a newer version of newtx that numbers its letters in its own way: *A* was copied as `\mu` and *V* as `\rightharpoondown`. A font whose letters contradict TeX's numbering is now read by the names in the PDF.
 
 Papers differ a lot. In the second set, between 62% and 97% is correct now. More than half of what is still wrong is in three papers. In two of those the copy mostly says what the page says, but the authors had typed only a part of it as math: `µm$^2$` comes out as `\mu\mathrm{m}^2`. That counts as wrong here. Most of the rest is a formula cut into pieces, such as the two columns of an aligned system, or joined with a word, a number or a formula beside it. A few are misread: in one small matrix two columns ran together.
 
-The copies also have 849 formulas that are not in the source, 499 of them labels in the figures of one paper.
+The copies also have 831 formulas that are not in the source, about 490 of them labels in the figures of one paper.
 
 **On made-up formulas it had never seen.** 160 formulas and 4 documents were written by somebody who had not seen the reader, and measured once before anything was changed:
 
@@ -121,7 +122,7 @@ The copies also have 849 formulas that are not in the source, 499 of them labels
 
 In the documents, 2 rows of tables also came out as formulas. Most of the "characters" there are a lone number or symbol, brackets left outside the `$`, or a formula that came out in two pieces.
 
-An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong.
+An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong. These numbers are from before the test got stricter.
 
 **On the formulas in this repo.** The reader has been improved with these, so they only show that nothing got worse: 3,378 of 3,426 correct (98.6%), 48 as characters, 0 wrong. In the 9 documents 761 of 792 are correct, 31 are characters and 0 are wrong.
 
