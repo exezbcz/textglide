@@ -1,45 +1,68 @@
 /** Formulas that a tagged PDF spells out itself, as MathML. Nothing has to be guessed there. */
 import { unstyle, type Alphabet } from "./glyphs.ts";
 import { ACCENTS } from "./parse.ts";
-import { character, commandOf, FUNCTIONS, join, sub, sup, symbolOf, unclear, Unsure, type Kind } from "./write.ts";
+import { character, commandOf, FUNCTIONS, join, root, sub, sup, symbolOf, texRows, unclear, Unsure, type Kind } from "./write.ts";
 
 /** A formula the PDF spells out: its LaTeX and the marked content it covers. */
 export type GivenFormula = { tex: string; display: boolean | undefined; marks: ReadonlySet<number> };
 
-type Node = { tag: string; attrs: Record<string, string>; children: Array<Node | string> };
+type Node = { tag: string; attrs: Map<string, string>; children: Array<Node | string>; pieces?: Piece[] };
 
-const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: "\u00a0" };
+/** No formula is written that long, or in brackets that deep. What a PDF holds can be made up to stall the page. */
+const LONGEST = 200_000;
+const DEEPEST = 200;
+
+const ENTITIES = new Map(Object.entries({ lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: "\u00a0" }));
 const decode = (text: string) =>
   text.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/giu, (_, hex, dec, name) => {
-    if (name && !ENTITIES[name]) throw new Unsure(`entity ${name}`);
-    return name ? ENTITIES[name] : String.fromCodePoint(parseInt(hex ?? dec, hex ? 16 : 10));
+    const code = parseInt(hex ?? dec, hex ? 16 : 10);
+    const char = name ? ENTITIES.get(name) : code <= 0x10ffff ? String.fromCodePoint(code) : undefined;
+    if (!char) throw new Unsure(`entity ${name ?? code}`);
+    return char;
   });
 
+/** The text without what stands between two marks, such as comments. */
+function without(text: string, open: string, close: string): string {
+  let out = "";
+  for (let at = 0; ; ) {
+    const from = text.indexOf(open, at);
+    if (from < 0) return out + text.slice(at);
+    const to = text.indexOf(close, from + open.length);
+    if (to < 0) throw new Unsure("broken MathML");
+    out += text.slice(at, from);
+    at = to + close.length;
+  }
+}
+
 function parse(xml: string): Node {
-  const root: Node = { tag: "", attrs: {}, children: [] };
+  if (xml.length > LONGEST) throw new Unsure("too long");
+  const root: Node = { tag: "", attrs: new Map(), children: [] };
   const stack = [root];
-  const clean = xml.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>/giu, "");
-  for (const [, closing, name, attributes, empty, text] of clean.matchAll(/<(\/?)([\w:.-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/gu)) {
+  const clean = without(without(without(xml, "<!--", "-->"), "<?", "?>"), "<!DOCTYPE", ">");
+  for (const [, closing, name, attributes, empty, text] of clean.matchAll(/<(\/?)([\w:.-]+)(?![\w:.-])((?:[^<>"']|"[^"<]*"|'[^'<]*')*?)(\/?)>|([^<]+)/gu)) {
     const top = stack.at(-1)!;
     if (text !== undefined) {
       if (text.trim()) top.children.push(decode(text));
     } else if (closing) {
       if (stack.length < 2 || stack.pop()!.tag !== name.replace(/^.*:/u, "")) throw new Unsure("broken MathML");
     } else {
-      const attrs: Node["attrs"] = {};
-      for (const [, key, a, b] of attributes.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) attrs[key] = decode(a ?? b);
+      const attrs: Node["attrs"] = new Map();
+      for (const [, key, a, b] of attributes.matchAll(/(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) attrs.set(key, decode(a ?? b));
+      // A style given to a group holds for its letters
+      const style = top.attrs.get("mathvariant");
+      if (style && !attrs.has("mathvariant")) attrs.set("mathvariant", style);
       const node: Node = { tag: name.replace(/^.*:/u, ""), attrs, children: [] };
       top.children.push(node);
-      if (!empty) stack.push(node);
+      if (!empty && stack.push(node) > DEEPEST) throw new Unsure("too deep");
     }
   }
   if (stack.length > 1) throw new Unsure("broken MathML");
   return root;
 }
 
-const VARIANTS: Record<string, Alphabet> = {
+const VARIANTS = new Map<string | undefined, Alphabet>(Object.entries({
   normal: "rm", italic: "it", bold: "bf", "bold-italic": "bi", "double-struck": "bb", script: "cal", "bold-script": "cal", fraktur: "frak", "bold-fraktur": "frak", "sans-serif": "sf", monospace: "tt",
-};
+}));
 const OPENING = "([{⟨⌊⌈";
 const CLOSING = ")]}⟩⌋⌉";
 
@@ -59,7 +82,10 @@ function letters(text: string, alphabet: Alphabet): string {
   }, "");
 }
 
-function pieces(node: Node): Piece[] {
+/** Kept on the node: a base is asked for twice, and in nested ones that would double with every level. */
+const pieces = (node: Node): Piece[] => (node.pieces ??= readPieces(node));
+
+function readPieces(node: Node): Piece[] {
   const kids = elements(node);
   const need = (n: number) => {
     if (kids.length !== n) throw new Unsure(`${node.tag} with ${kids.length} parts`);
@@ -80,13 +106,13 @@ function pieces(node: Node): Piece[] {
       const text = tidy(textOf(node));
       if (!text) return [];
       const single = [...text].length === 1;
-      const variant = VARIANTS[node.attrs.mathvariant] ?? (node.tag === "mi" && single ? "it" : "rm");
+      const variant = VARIANTS.get(node.attrs.get("mathvariant")) ?? (node.tag === "mi" && single ? "it" : "rm");
       if (/^[a-zA-Z]{2,}(?:\s[a-zA-Z]{2,})*$/u.test(text) && variant === "rm") {
         const name = text.replace(/\s/gu, "\\,");
         return FUNCTIONS.has(text) ? one(commandOf(text), "op", text) : one(`\\mathrm{${name}}`, "ord", name);
       }
       const kind = single ? (symbolOf(text)?.kind ?? "ord") : "ord";
-      if (node.tag === "mo" && single && "|∣‖∥".includes(text) && node.attrs.stretchy !== "true" && node.attrs.fence !== "true" && (node.attrs.lspace || text === "∣")) return one(text === "∥" ? "\\parallel" : "\\mid", "rel", text);
+      if (node.tag === "mo" && single && "|∣‖∥".includes(text) && node.attrs.get("stretchy") !== "true" && node.attrs.get("fence") !== "true" && (node.attrs.get("lspace") || text === "∣")) return one(text === "∥" ? "\\parallel" : "\\mid", "rel", text);
       return one(letters(text, variant), kind, text);
     }
     case "mtext": {
@@ -96,13 +122,13 @@ function pieces(node: Node): Piece[] {
     }
     case "mfrac": {
       const [a, b] = need(2);
-      return /^0(\D|$)/u.test(node.attrs.linethickness ?? "") ? one(`\\genfrac{}{}{0pt}{}{${a}}{${b}}`, "inner", "atop") : one(`\\frac{${a}}{${b}}`, "inner");
+      return parseFloat(node.attrs.get("linethickness") ?? "") === 0 ? one(`\\genfrac{}{}{0pt}{}{${a}}{${b}}`, "inner", "atop") : one(`\\frac{${a}}{${b}}`, "inner");
     }
     case "msqrt":
-      return one(`\\sqrt{${row(kids)}}`);
+      return one(root(row(kids)));
     case "mroot": {
       const [body, index] = need(2);
-      return one(`\\sqrt[${index}]{${body}}`);
+      return one(root(body, index));
     }
     case "msub": case "msup": case "msubsup": {
       const parts = need(node.tag === "msubsup" ? 3 : 2);
@@ -121,7 +147,7 @@ function pieces(node: Node): Piece[] {
         if (mark === "⏞" || mark === "⏟") return one(`\\${mark === "⏞" ? "over" : "under"}brace{${inner}}`);
         if (node.tag === "munder" && /^[_‾¯ˍ\u0332]$/u.test(mark)) return one(`\\underline{${inner}}`);
         const accent = node.tag === "mover" ? (mark === "→" ? "vec" : mark === "‾" ? "bar" : ACCENTS[mark]) : undefined;
-        if (accent && !(mark === "→" && node.attrs.accent === undefined && base.length > 1)) {
+        if (accent && !(mark === "→" && node.attrs.get("accent") === undefined && base.length > 1)) {
           const wide = base.length > 1 || base[0]?.char.length > 1;
           return one(`\\${wide ? ({ bar: "overline", hat: "widehat", tilde: "widetilde", vec: "overrightarrow" }[accent] ?? accent) : accent}{${inner}}`);
         }
@@ -139,9 +165,9 @@ function pieces(node: Node): Piece[] {
       return one(tex, kind);
     }
     case "mfenced": {
-      const [open, close] = [node.attrs.open ?? "(", node.attrs.close ?? ")"];
-      const commas = [...(node.attrs.separators ?? ",").replace(/\s/gu, "")];
-      const mo = (text: string): Node => ({ tag: "mo", attrs: {}, children: [text] });
+      const [open, close] = [node.attrs.get("open") ?? "(", node.attrs.get("close") ?? ")"];
+      const commas = [...(node.attrs.get("separators") ?? ",").replace(/\s/gu, "")];
+      const mo = (text: string): Node => ({ tag: "mo", attrs: new Map(), children: [text] });
       const inner = kids.flatMap((k, i) => [...(i && commas.length ? [mo(commas[Math.min(i - 1, commas.length - 1)])] : []), k]);
       return [...(open ? pieces(mo(open)) : []), ...inner.flatMap(pieces), ...(close ? pieces(mo(close)) : [])];
     }
@@ -150,7 +176,7 @@ function pieces(node: Node): Piece[] {
         if (tr.tag !== "mtr") throw new Unsure(tr.tag);
         return elements(tr).map((td) => (td.tag === "mtd" ? row([td]) : fail(td.tag)));
       });
-      return one(rows.map((r) => r.join(" & ")).join(" \\\\ "), "inner", "table");
+      return one(texRows(rows.map((r) => r.join(" & "))), "inner", "table");
     }
     default:
       return fail(node.tag);
@@ -195,7 +221,7 @@ function row(nodes: readonly Node[]): string {
       continue;
     }
     if (char === "table") {
-      const aligned = /right\s+left/u.test(list[i].node?.attrs.columnalign ?? "") || list[i].node?.attrs.displaystyle === "true";
+      const aligned = /right\s+left/u.test(list[i].node?.attrs.get("columnalign") ?? "") || list[i].node?.attrs.get("displaystyle") === "true";
       out = join(out, table(i, aligned ? "aligned" : "matrix"));
       continue;
     }
@@ -207,15 +233,18 @@ function row(nodes: readonly Node[]): string {
   return out.trim();
 }
 
-/** MathML as LaTeX, or null when a part of it is unknown. */
-export function mathmlToLatex(xml: string): string | null {
-  let tex: string | null = null;
+function read(xml: string): { tex: string; display: boolean } | null {
+  let found: ReturnType<typeof read> = null;
   unclear(() => {
     const math = elements(parse(xml)).find((n) => n.tag === "math");
-    tex = math ? row([math]) || null : null;
+    const tex = math && row([math]);
+    if (tex) found = { tex, display: math.attrs.get("display") === "block" };
   });
-  return tex;
+  return found;
 }
+
+/** MathML as LaTeX, or null when a part of it is unknown. */
+export const mathmlToLatex = (xml: string): string | null => read(xml)?.tex ?? null;
 
 /** A node of what PDF.js returns from page.getStructTree(). */
 export type StructNode = { role?: string; type?: string; id?: string; mathML?: string; children?: StructNode[] };
@@ -229,10 +258,10 @@ export function givenFormulas(tree: StructNode | null | undefined): GivenFormula
   };
   const visit = (node: StructNode) => {
     if (node.role === "Formula" && node.mathML) {
-      const tex = mathmlToLatex(node.mathML);
+      const given = read(node.mathML);
       const covered = new Set(marks(node));
-      if (tex && covered.size) {
-        out.push({ tex, marks: covered, display: /<[^>]*math\b[^>]*display\s*=\s*["']block/u.test(node.mathML) || undefined });
+      if (given && covered.size) {
+        out.push({ tex: given.tex, marks: covered, display: given.display || undefined });
         return;
       }
     }

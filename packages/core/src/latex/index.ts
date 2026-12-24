@@ -127,6 +127,8 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
     },
     reset() {
       pages.clear();
+      // A page of the old document may never arrive
+      queue = Promise.resolve();
       laid = {} as LaidOut;
     },
   };

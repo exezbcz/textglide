@@ -3,7 +3,7 @@
  * rows, accents and scripts. Whatever is not clear is marked as an error instead of being guessed.
  */
 import type { Glyph, Shape } from "./glyphs.ts";
-import { least, most, rowSize, symbolOf, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { least, most, root, rowSize, symbolOf, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 const BIG = /^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u;
 const FENCE = /^[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥]$/u;
@@ -504,7 +504,7 @@ export class Reader {
           (b) => b !== sign && !inside.includes(b) && b.size < 0.8 * size && b.x1 > signBox.x0 + 0.12 * size && b.x1 < signBox.x1 && b.x0 > signBox.x0 - 1.5 * size && b.y > (drawnRoot ? shape.y0 : inside[0].y) && b.y < y - 0.05 * size,
         );
         const main = this.#baseline(inside);
-        this.#build([...(sign ? [sign] : []), ...inside, ...index], index.length ? [inside, index] : [inside], (body, n) => (n ? `\\sqrt[${n}]{${body}}` : `\\sqrt{${body}}`), {
+        this.#build([...(sign ? [sign] : []), ...inside, ...index], index.length ? [inside, index] : [inside], root, {
           x0: Math.min(signBox.x0, ...index.map((b) => b.x0)), x1: shape.x1, top: y, y: main.y, centred: main.centred, size,
         });
         done();
@@ -595,15 +595,16 @@ export class Reader {
         row.sort((a, b) => a.x0 - b.x0);
         const at = Math.max(row.findIndex((b) => b.x1 > middle(op)), 0);
         const longest = (off: number, trimmed?: readonly Box[]) => {
-          let best: Box[] = [];
+          let [from, to] = [0, 0];
           for (let i = 0; i <= at; i++) {
-            for (let j = at; j < row.length; j++) {
-              const part = row.slice(i, j + 1);
-              if (trimmed && row[i] !== trimmed[0] && row[j] !== trimmed.at(-1)) continue;
-              if (part.length > best.length && Math.abs(middle(spread(part)) - middle(op)) <= off) best = part;
+            let x1 = -Infinity;
+            for (let j = i; j < row.length; j++) {
+              x1 = Math.max(x1, row[j].x1);
+              if (j < at || j + 1 - i <= to - from || (trimmed && row[i] !== trimmed[0] && row[j] !== trimmed.at(-1))) continue;
+              if (Math.abs(middle({ x0: row[i].x0, x1 }) - middle(op)) <= off) [from, to] = [i, j + 1];
             }
           }
-          return best;
+          return row.slice(from, to);
         };
         let best = longest(tolerance);
         // TeX centres limits exactly, so a letter too many at one end belongs to the next sign
@@ -639,7 +640,7 @@ export class Reader {
     const lines = this.#lines(boxes, most(boxes, "size"));
     const rows = lines.map((line) => this.row(line));
     const tex = rows.map((r) => write(r, true));
-    return { rows, tex: tex.length > 1 ? `\\substack{${tex.join(" \\\\ ")}}` : tex[0] };
+    return { rows, tex: tex.length > 1 ? `\\substack{${texRows(tex)}}` : tex[0] };
   }
 
   /** Limits above and below sums, products and words such as lim, and labels on arrows. */
@@ -821,7 +822,7 @@ export class Reader {
       if (pair === "()" && lines.length === 2 && table.columns === 1 && (small ? steps[0] > 1.02 : steps[0] > 1.29) && steps[0] < 1.5) {
         box.tex = `\\binom{${table.cells[0][0]}}{${table.cells[1][0]}}`;
       } else {
-        const body = table.cells.map((row) => row.join(" & ")).join(" \\\\ ");
+        const body = texRows(table.cells.map((row) => row.join(" & ")));
         const env = { "()": "pmatrix", "[]": "bmatrix", "||": "vmatrix", "‖‖": "Vmatrix", "{}": "Bmatrix", "{": "cases" }[pair.replace(/∣/gu, "|").replace(/∥/gu, "‖")];
         if (ruled.size) {
           const columns = Array.from({ length: table.columns }, (_, i) => (ruled.has(i - 1) ? "|c" : "c")).join("");
@@ -863,6 +864,8 @@ export class Reader {
       });
     for (const [x0, x1] of spans) {
       if (x0 - end > 0.72 * size || (!cases && x0 - end > 0.35 * size && free((x0 + end) / 2))) cuts.push((x0 + end) / 2);
+      // Narrow columns, or a wide space that every row has
+      else if (!cases && x0 - end > 0.2 * size && free((x0 + end) / 2)) throw new Unsure("columns too close");
       end = Math.max(end, x1);
     }
     // Cases have a formula and a condition. Another gap is a space that somebody put there

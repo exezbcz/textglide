@@ -5,7 +5,7 @@ import type { PageLayout, PageTextRange } from "../types.ts";
 import { SHORT_WORDS, type Glyph, type PageInk, type Shape } from "./glyphs.ts";
 import type { GivenFormula } from "./mathml.ts";
 import { DRAWN, glyphsOf, lostOf, Reader, spread } from "./parse.ts";
-import { FUNCTIONS, join, kindsOf, least, most, rowSize, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { FUNCTIONS, join, kindsOf, least, most, rowSize, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 export type Formula = {
   tex: string;
@@ -573,7 +573,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
         const [left, right] = [elems.slice(0, firstRel[i]), elems.slice(firstRel[i])];
         return `${left.length ? `${write(left)} ` : ""}&${write(right)}`;
       });
-      return `\\begin{aligned} ${rows.join(" \\\\ ")} \\end{aligned}`;
+      return `\\begin{aligned} ${texRows(rows)} \\end{aligned}`;
     }
     const step = group[0].line.y - group[1].line.y;
     if (step > 1.45 * size) return null;
@@ -592,7 +592,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     const rows = group.map(({ elems }) =>
       Array.from({ length: cuts.length + 1 }, (_, c) => write(cell(elems, c))).join(" & "),
     );
-    return `\\begin{matrix} ${rows.join(" \\\\ ")} \\end{matrix}`;
+    return `\\begin{matrix} ${texRows(rows)} \\end{matrix}`;
   }
 
   function inline(line: Line) {
@@ -803,7 +803,7 @@ export type LaidOut = { by?: Copier; list: Formula[]; page: PageLayout; texts: A
 /** An element without what only the reader needed to know about its glyphs, which is most of the memory of a page. */
 const slim = (e: Elem): Elem => ({
   ...e,
-  base: e.base && { ...e.base, glyphs: e.base.glyphs.map(({ item, at }) => ({ item, at }) as Glyph), rows: e.base.rows?.map((row) => row.map(slim)) },
+  base: e.base && { ...e.base, glyphs: e.base.glyphs.map(({ item, at, length }) => ({ item, at, length }) as Glyph), rows: e.base.rows?.map((row) => row.map(slim)) },
   sub: e.sub.map(slim),
   sup: e.sup.map(slim),
 });
@@ -858,7 +858,7 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
     const rect = { x: px(x0), y: line.y, width: Math.max(1e-3, (x1 - x0) / width), height: line.height };
     // Only now all glyphs know their place
     formula.rows = rows.map((row) => row.map(slim));
-    return { formula, rect, own: [...glyphs].flatMap((g) => (g.item >= 0 ? [g.at] : [])) };
+    return { formula, rect, own: [...glyphs].flatMap(({ item, at, length }) => (item >= 0 ? [{ at, length }] : [])) };
   });
 
   /** The page laid out with these formulas as single runs, so that prose around them reads as usual. */
@@ -908,12 +908,14 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
       else picked.push([from, to]);
     });
     const holds = (at: number) => picked.some(([from, to]) => at >= from && at < to);
-    const chosen = (g: Glyph) => holds(g.at);
+    /** One glyph can stand for several letters, as in "fi". */
+    const chosen = ({ at, length }: Pick<Glyph, "at" | "length">) => holds(at) && (length < 2 || holds(at + length - 1));
+    const cutUp = (g: Pick<Glyph, "at" | "length">) => !chosen(g) && Array.from({ length: g.length }, (_, i) => g.at + i).some(holds);
 
     const wanted = new Map<Formula, string>();
     for (const { formula, own } of formulas) {
-      const n = own.filter(holds).length;
-      if (!n) continue;
+      const n = own.filter(chosen).length;
+      if (!n || own.some(cutUp)) continue;
       let tex: string | null = formula.tex;
       if (n < own.length) {
         const rows = formula.rows.filter((row) => row.some((e) => glyphsOf(e).some(chosen)));

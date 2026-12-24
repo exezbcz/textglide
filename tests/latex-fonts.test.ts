@@ -301,3 +301,34 @@ test("a formula broken over two lines copies the same every time", async () => {
   assert.equal(copy(), "given that also $x = y = z$ holds for everything");
   assert.equal(copy(), "given that also $x = y = z$ holds for everything");
 });
+
+test("a selection that ends inside a ligature copies the letters that are selected", async () => {
+  // One sign in the font, two letters in the text
+  const { copy, range, layout } = await written([...word("so", 70), italic("y", 88, 100, 4.9), ["CMR7", 0x0c, "fi", 93, 98.5, 4, 7], ["CMR10", 0x3d, "=", 100, 100, 7.8], italic("x", 111, 100, 5.7), ...word("holds", 122)]);
+  const at = layout.runs.findIndex((run) => run.text === "fi");
+  assert.equal(copy(), "so $y_{\\mathrm{fi}} = x$ holds");
+  assert.equal(copy({ ...range, endRun: at, endOffset: 1 }), "so yf", "nothing that is not selected");
+  assert.equal(copy({ ...range, startRun: at, startOffset: 1 }), "i = x holds", "and nothing less");
+});
+
+/** Rows of single letters between tall brackets, this far apart. */
+const matrix = (gap: number, rows = ["ab", "cd"]): Letter[] => {
+  const width = Math.max(...rows.map((row) => row.length)) * (5 + gap) - gap;
+  return [["CMEX10", 0x12, "(", 100, 114.5, 6], ...rows.flatMap((row, i) => [...row].map((ch, k): Letter => italic(ch, 107 + k * (5 + gap), 106 - 12 * i, 5))), ["CMEX10", 0x13, ")", 108 + width, 114.5, 6]];
+};
+
+test("a matrix never loses a column, however close its columns are", async () => {
+  assert.match(await copied(matrix(10)), /\\begin\{pmatrix\} a & b \\\\ c & d \\end\{pmatrix\}/u);
+  assert.match(await copied(matrix(4)), /\\begin\{pmatrix\} a & b \\\\ c & d \\end\{pmatrix\}/u);
+  // Between a thin space and a narrow column nobody can tell
+  assert.doesNotMatch(await copied(matrix(3)), /\\/u);
+  assert.match(await copied(matrix(0.2)), /\\begin\{pmatrix\} ab \\\\ cd \\end\{pmatrix\}/u);
+});
+
+test("a very long row below a sum takes no time", async () => {
+  // Off its centre, so that every part of it could be the limit
+  const row = Array.from({ length: 2400 }, (_, i): Letter => italic("xyz"[i % 3], 27 + 0.2 * i, 89.4, 0.19, 6));
+  const start = performance.now();
+  await copied([["CMEX10", 0x58, "∑", 300, 109, 14.4], ...row, italic("x", 316, 100, 5.7), ["CMR10", 0x3d, "=", 325, 100, 7.8], digit("0", 336, 100)]);
+  assert.ok(performance.now() - start < 2500, `took ${Math.round(performance.now() - start)} ms`);
+});

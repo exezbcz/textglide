@@ -111,15 +111,18 @@ export function character(char: string, alphabet: Alphabet): string {
   return `${alphabet === "bf" && !/^[A-Za-z0-9]$/u.test(char) ? "\\boldsymbol" : STYLE[alphabet]}{${out}}`;
 }
 
+/** Looking further back than this would make a long row slow. */
+const LONGEST_COMMAND = 40;
+
 /** Put two pieces of LaTeX side by side, with a space where a command would swallow the letter after it. */
-export const join = (a: string, b: string) => (/\\[a-zA-Z]+$/u.test(a) && /^[a-zA-Z]/u.test(b) ? `${a} ${b}` : a + b);
+export const join = (a: string, b: string) => (/^[a-zA-Z]/u.test(b) && /\\[a-zA-Z]+$/u.test(a.slice(-LONGEST_COMMAND)) ? `${a} ${b}` : a + b);
 
 const isWord = (box: Box) => !box.tex && box.char.length > 1 && /^\p{L}+$/u.test(box.char);
 
 function boxTex(box: Box): string {
   if (box.error) throw new Unsure(box.error);
   if (box.tex !== undefined) return box.tex;
-  if (/^\d/u.test(box.char)) {
+  if (/^\d[\d.,]*$/u.test(box.char)) {
     const digits = box.char.replace(/,/gu, "{,}");
     return box.alphabet === "rm" ? digits : `${STYLE[box.alphabet]}{${digits}}`;
   }
@@ -135,6 +138,10 @@ function boxTex(box: Box): string {
 const braces = (tex: string) => (/^([^\\{}]|\\[a-zA-Z]+)$/u.test(tex) && tex !== "'" ? tex : `{${tex}}`);
 export const sub = (tex: string) => (tex ? `_${/^\\/u.test(tex) ? `{${tex}}` : braces(tex)}` : "");
 export const sup = (tex: string) => (tex ? `^${/^\\/u.test(tex) ? `{${tex}}` : braces(tex)}` : "");
+/** Rows of LaTeX. A bracket or star right after a line break would be an option of it, whatever space is between them. */
+export const texRows = (rows: readonly string[]) => rows.map((row, i) => (i ? row.replace(/^\[/u, "{}[").replace(/^\*/u, "{*}") : row)).join(" \\\\ ");
+/** A root. The first closing bracket would end its index. */
+export const root = (body: string, index = "") => `\\sqrt${index && `[${index.includes("]") ? `{${index}}` : index}]`}{${body}}`;
 
 /** Space TeX itself puts between two kinds of symbols, in em. */
 function naturalSpace(a: Kind, b: Kind): number {
@@ -283,9 +290,10 @@ export function write(elems: readonly Elem[], inScript = false): string {
     const marks = e.sup.slice(0, primes < 0 ? undefined : primes);
     const count = marks.reduce((sum, s) => sum + strokes(s), 0);
     const rest = write(e.sup.slice(marks.length), true);
-    tex += "'".repeat(count);
-    if (e.sub.length) tex += sub(write(e.sub, true));
-    if (rest) tex = count ? `${e.base ? tex.replace(/'+/u, "") : tex}^{${"\\prime".repeat(count)}${/^[a-zA-Z]/u.test(rest) ? " " : ""}${rest}}` : tex + sup(rest);
+    const low = e.sub.length ? sub(write(e.sub, true)) : "";
+    // With more behind them, primes have to share the one place above
+    if (count && rest) tex += `${low}^{${"\\prime".repeat(count)}${/^[a-zA-Z]/u.test(rest) ? " " : ""}${rest}}`;
+    else tex += "'".repeat(count) + low + sup(rest);
 
     // := is one sign
     const defines = kind === "rel" && kinds[i - 1] === "rel" && (e.base?.char === "=" || e.base?.char === ":") && gap < 0.05 * size;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, before, test } from "node:test";
 import { latexCopy } from "../packages/core/src/latex/index.ts";
-import { Unsure, write, type Elem } from "../packages/core/src/latex/write.ts";
+import { root, texRows, Unsure, write, type Elem } from "../packages/core/src/latex/write.ts";
 import { readCases } from "./latex/cases.mjs";
 import { copyPage, find, layoutOf, openPdf } from "./latex/copy.mjs";
 import { taggedPdf } from "./latex/tagged.mjs";
@@ -95,6 +95,19 @@ test("a page that cannot be read stays plain", async () => {
   const layout = await layoutOf(cm, 1);
   await writer.prepare([layout]);
   assert.equal(writer.write(layout, all(layout), {}), null);
+});
+
+test("a page that never arrives does not hold up the next document", async () => {
+  const layout = await layoutOf(cm, 1);
+  let stuck = true;
+  const writer = latexCopy({ getPage: (n) => (stuck ? new Promise(() => {}) : cm.getPage(n)) });
+  void writer.prepare([layout]);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  writer.reset();
+  stuck = false;
+  const ready = await Promise.race([writer.prepare([layout]).then(() => true), new Promise((resolve) => setTimeout(resolve, 3000, false))]);
+  assert.equal(ready, true);
+  assert.notEqual(writer.write(layout, all(layout), {}), undefined);
 });
 
 test("keeps only so many pages, the selected ones first", async () => {
@@ -200,12 +213,35 @@ test("the text copied last is only used again for the same selection and options
   await pdf.loadingTask.destroy();
 });
 
+const box = { alphabet: "it", x0: 0, x1: 10, y: 0, centred: false, size: 10, top: 7, bottom: 0, glyphs: [], math: true, spaced: false } as const;
+const elem = (base: object, sub: Elem[] = [], sup: Elem[] = []): Elem => ({ base: { ...box, ...base } as Elem["base"], sub, sup, x0: 0, x1: 10 });
+
 test("never writes two scripts in one place, which LaTeX refuses", () => {
-  const box = { alphabet: "it", x0: 0, x1: 10, y: 0, centred: false, size: 10, top: 7, bottom: 0, glyphs: [], math: true, spaced: false } as const;
-  const elem = (base: object, sub: Elem[] = [], sup: Elem[] = []): Elem => ({ base: { ...box, ...base } as Elem["base"], sub, sup, x0: 0, x1: 10 });
   const one = elem({ char: "n", kind: "ord" });
   const integral = { char: "", kind: "op", tex: "\\int\\limits_{x}^{y}" };
   assert.throws(() => write([elem(integral, [one])]), Unsure);
   assert.throws(() => write([elem(integral, [], [one])]), Unsure);
   assert.equal(write([elem({ char: "", kind: "op", tex: "\\sum_{i}" }, [], [one])]), "\\sum_{i}^n");
+});
+
+test("a prime with more behind it leaves the primes inside its base alone", () => {
+  const prime = elem({ char: "′", kind: "ord" });
+  const two = elem({ char: "2", kind: "ord", alphabet: "rm" });
+  assert.equal(write([elem({ char: "f", kind: "ord" }, [], [prime, two])]), "f^{\\prime2}");
+  assert.equal(write([elem({ char: "f", kind: "ord" }, [two], [prime])]), "f'_2");
+  assert.equal(write([elem({ char: "", kind: "inner", tex: "\\frac{f'}{g}" }, [], [prime, two])]), "\\frac{f'}{g}^{\\prime2}");
+  assert.equal(write([elem({ char: "", kind: "inner", tex: "\\frac{f'}{g}" }, [two], [prime, two])]), "\\frac{f'}{g}_2^{\\prime2}");
+});
+
+test("a number holds digits and nothing else", () => {
+  const number = (char: string) => write([elem({ char, kind: "ord", alphabet: "rm" })]);
+  assert.equal(number("1,024.5"), "1{,}024.5");
+  for (const text of ["1%comment", "1\\input{x}", "2}", "3$", "4 5"]) assert.throws(() => number(text), Unsure, text);
+});
+
+test("a row that starts with a bracket or a star is not an option of the line break before it", () => {
+  assert.equal(texRows(["a", "[b]", "*", "\\left[c\\right]", "*d"]), "a \\\\ {}[b] \\\\ {*} \\\\ \\left[c\\right] \\\\ {*}d");
+  assert.equal(root("x", "a[b]"), "\\sqrt[{a[b]}]{x}");
+  assert.equal(root("x", "3"), "\\sqrt[3]{x}");
+  assert.equal(root("x"), "\\sqrt{x}");
 });

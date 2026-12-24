@@ -79,3 +79,48 @@ test("finds the formulas a tagged PDF spells out, with the marks they cover", ()
   assert.equal(found[0].display, true);
   assert.deepEqual([...found[0].marks], [1, 2]);
 });
+
+// A PDF can hold anything. What follows is not what a program would write, but what somebody could.
+
+test("deeply nested MathML takes no longer than flat MathML", () => {
+  const nested = (tag: string, depth: number) => `<math>${`<${tag}>`.repeat(depth)}<mi>x</mi>${`<mi>a</mi></${tag}>`.repeat(depth)}</math>`;
+  const start = performance.now();
+  for (const tag of ["msub", "msup", "munder", "mover"]) assert.match(mathmlToLatex(nested(tag, 40)) ?? "", /x/u, tag);
+  // Deeper than any formula: not read, and no stack overflow either
+  assert.equal(mathmlToLatex(nested("msub", 20_000)), null);
+  assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)} ms`);
+});
+
+test("broken MathML of any length is given up quickly", () => {
+  const start = performance.now();
+  for (const text of ["<a".repeat(100_000), `<${"a".repeat(200_000)}`, "<!--".repeat(50_000), "<a b=\"".repeat(40_000), `<math ${"a".repeat(150_000)}>`, "<!DOCTYPE".repeat(20_000)]) assert.equal(mathmlToLatex(text), null);
+  assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)} ms`);
+});
+
+test("names that every JavaScript object has mean nothing in MathML", () => {
+  assert.equal(mathmlToLatex("<math><mi>&toString;</mi></math>"), null);
+  assert.equal(mathmlToLatex("<math><mi>&constructor;</mi></math>"), null);
+  assert.equal(mathmlToLatex('<math><mi mathvariant="constructor">x</mi></math>'), "x");
+  assert.equal(mathmlToLatex("<math><mi>&#x110000;</mi></math>"), null);
+});
+
+test("one broken formula leaves the others of its page alone", () => {
+  const formula = (mathML: string, mark: number) => ({ role: "Formula", mathML, children: [{ type: "content", id: `p1R_mc${mark}` }] });
+  const found = givenFormulas({ children: [formula("<math><mi>x</mi></math>", 1), formula("<math><mi>&#x110000;</mi></math>", 2), formula("<math><mi>y</mi></math>", 3)] });
+  assert.deepEqual(found.map((f) => f.tex), ["x", "y"]);
+});
+
+test("a style around letters holds for the letters", () => {
+  assert.equal(mathmlToLatex('<math><mstyle mathvariant="double-struck"><mi>R</mi></mstyle></math>'), "\\mathbb{R}");
+  assert.equal(mathmlToLatex('<math mathvariant="bold"><mrow><mi>x</mi><mi mathvariant="italic">y</mi></mrow></math>'), "\\mathbf{x}y");
+});
+
+test("only a line without any thickness is no line", () => {
+  const fraction = (thickness: string) => mathmlToLatex(`<math><mfrac linethickness="${thickness}"><mi>a</mi><mi>b</mi></mfrac></math>`);
+  for (const none of ["0", "0pt", "0.0em", " 0 "]) assert.equal(fraction(none), "\\genfrac{}{}{0pt}{}{a}{b}", none);
+  for (const some of ["0.5pt", ".4pt", "thin", "2", ""]) assert.equal(fraction(some), "\\frac{a}{b}", some);
+});
+
+test("a bracket inside the index of a root does not end it", () => {
+  assert.equal(mathmlToLatex("<math><mroot><mi>x</mi><mrow><mi>a</mi><mo>[</mo><mi>b</mi><mo>]</mo></mrow></mroot></math>"), "\\sqrt[{a[b]}]{x}");
+});
