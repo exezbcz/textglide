@@ -45,6 +45,7 @@ class FakeNode extends FakeTarget {
 }
 
 class FakeText extends FakeNode {
+  nodeType = 3;
   data: string;
   box: () => Box;
   constructor(data: string, box: () => Box) {
@@ -140,10 +141,12 @@ class FakeRange {
   start = 0;
   end = 0;
   setStart(node: FakeText, offset: number) {
+    if (offset > node.length) throw new Error("IndexSizeError");
     this.node = node;
     this.start = offset;
   }
-  setEnd(_node: FakeText, offset: number) {
+  setEnd(node: FakeText, offset: number) {
+    if (offset > node.length) throw new Error("IndexSizeError");
     this.end = offset;
   }
   getBoundingClientRect() {
@@ -825,6 +828,12 @@ test("Cmd+Shift+Down extends to the last page of the document", async () => {
 
 // --- A. Copy inside the stock PDF.js viewer ---
 
+function copyAt(h: ReturnType<typeof createHarness>, target: FakeTarget) {
+  const data = new Map<string, string>();
+  const event = h.dispatch(target, "copy", { clipboardData: { setData: (t: string, v: string) => data.set(t, v) } });
+  return { event, text: data.get("text/plain") };
+}
+
 test("copy beats a text layer handler that overwrites the clipboard", () => {
   const h = createHarness();
   const p = h.addPage(1, body("a"));
@@ -834,11 +843,7 @@ test("copy beats a text layer handler that overwrites the clipboard", () => {
     event.preventDefault();
     event.stopPropagation();
   });
-  const copy = (target: FakeTarget) => {
-    const data = new Map<string, string>();
-    const event = h.dispatch(target, "copy", { clipboardData: { setData: (t: string, v: string) => data.set(t, v) } });
-    return { event, text: data.get("text/plain") };
-  };
+  const copy = (target: FakeTarget) => copyAt(h, target);
 
   assert.equal(copy(p.textLayer).text, "native text", "no selection: untouched");
 
@@ -985,18 +990,183 @@ test("a text writer sees every selected page early, and its text is what gets co
 });
 
 test("a text writer that throws or rejects never breaks a copy", async () => {
-  const h = createHarness({
-    textWriter: {
-      prepare: () => Promise.reject(new Error("broken")),
-      write: () => {
-        throw new Error("broken");
-      },
-      reset: () => {},
-    },
-  });
-  h.addPage(1, body("a", 1));
+  const broken = (): never => {
+    throw new Error("broken");
+  };
+  // The last one is a writer in plain JavaScript that returns nothing
+  for (const prepare of [() => Promise.reject(new Error("broken")), broken, (() => {}) as unknown as () => Promise<void>]) {
+    const h = createHarness({ textWriter: { prepare, write: broken, reset: () => {} } });
+    h.addPage(1, body("a", 1));
+    h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+    assert.equal(h.selection.getSelection()!.text, "a body");
+    await settle();
+    h.destroy();
+  }
+});
+
+// --- E. Found in review ---
+
+/** An element with text of the host's own. */
+function note(parent: FakeElement, text: string) {
+  const element = new FakeElement("div", "note");
+  const node = new FakeText(text, () => ({ left: 0, top: 0, width: 60, height: 14 }));
+  element.append(node);
+  parent.append(element);
+  return { element, node };
+}
+
+test("text of the host's own, selected inside the viewer, is what gets copied", () => {
+  const h = createHarness({ shouldIgnoreTarget: (target) => (target as any).closest?.(".note") != null });
+  const p = h.addPage(1, body("a"));
+  // Such as the popup of an annotation, which lies on the page
+  const { element, node } = note(p.pageElement, "a comment");
   h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
-  assert.equal(h.selection.getSelection()!.text, "a body");
-  await settle();
+  h.pointer("pointerdown", element, 10, 10);
+  h.native.setBaseAndExtent(node, 0, node, 9);
+  h.dispatch(h.doc, "selectionchange");
+  const { event, text } = copyAt(h, element);
+  assert.equal(text, undefined);
+  assert.equal(event.defaultPrevented, false);
+  // A re-render moves the ends of our own selection to the elements that are left
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 1", 6));
+  h.native.setBaseAndExtent(p.textLayer, 0, p.textLayer, 1);
+  h.dispatch(h.doc, "selectionchange");
+  assert.equal(copyAt(h, p.textLayer).text, h.selection.getSelection()!.text);
+  h.destroy();
+});
+
+test("setSelection takes the carets of a page whose text a search has cut up", () => {
+  const h = createHarness();
+  const p = h.addPage(1, []);
+  const box = (left: number, width: number) => () => ({ left, top: 60, width, height: 14 });
+  const span = new FakeElement("span");
+  span.box = box(60, 90);
+  span.append(new FakeText("abc", box(60, 30)), new FakeText("defghi", box(90, 60)));
+  p.textLayer.append(span);
+  p.register();
+  assert.deepEqual(h.selection.getPageLayout(1)!.runs.map((run) => [run.text, run.itemIndex]), [["abc", 0], ["defghi", 0]]);
+  h.selection.setSelection(h.caret(1, "defghi", 1), h.caret(1, "defghi", 3));
+  assert.equal(h.selection.getSelection()!.text, "ef");
+  // A caret from before the search counts from the start of the whole text
+  h.selection.setSelection({ page: 1, runIndex: 0, offset: 4, itemIndex: 0 }, { page: 1, runIndex: 0, offset: 6, itemIndex: 0 });
+  assert.equal(h.selection.getSelection()!.text, "ef");
+  h.destroy();
+});
+
+test("pages that load in the background arrive in a selection that was rendered again meanwhile", async () => {
+  const waiting: Array<() => void> = [];
+  const h = createHarness({ loadPageLayout: (page) => new Promise((done) => waiting.push(() => done(headless(page)))) });
+  const p = h.addPage(1, [{ text: "first line", x: 60, y: 60 }, { text: "abcdefghi", x: 60, y: 80, width: 90 }]);
+  h.addPage(3, body("c"));
+  h.selection.setSelection(h.caret(1, "abcdefghi", 4), h.caret(3, "c body text line number 0", 5));
+  assert.deepEqual(h.selection.getSelection()!.incompletePages, [2]);
+  // A search cuts the text up, so the same place gets another caret
+  const span = p.textLayer.childNodes[1] as FakeElement;
+  const box = (left: number, width: number) => () => ({ left, top: 80, width, height: 14 });
+  span.childNodes = [];
+  span.append(new FakeText("abc", box(60, 30)), new FakeText("defghi", box(90, 60)));
+  p.register();
+  waiting.forEach((go) => go());
+  for (let i = 0; i < 5; i++) await settle();
+  assert.deepEqual(h.selection.getSelection()!.incompletePages, []);
+  assert.match(h.selection.getSelection()!.text, /^efghi\s+page 2 text\s+c bod$/);
+  h.destroy();
+});
+
+test("a new selection stops loading the pages of the old one", async () => {
+  const loads: number[] = [];
+  const h = createHarness({ loadPageLayout: async (page) => (loads.push(page), await settle(), headless(page)) });
+  h.addPage(1, body("a"));
+  h.addPage(60, body("z"));
+  const [from, to] = [h.caret(1, "a body text line number 0", 0), h.caret(60, "z body text line number 0", 5)];
+  h.selection.setSelection(from, to);
+  const started = loads.length;
+  h.selection.setSelection(from, h.caret(1, "a body text line number 0", 6));
+  for (let i = 0; i < 80; i++) await settle();
+  assert.equal(loads.length, started);
+  h.destroy();
+});
+
+test("a selection that is kept lets go of a viewer that is gone", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void;
+  const open = () => {
+    const h = createHarness();
+    h.addPage(1, body("a"));
+    h.selection.setSelection(h.caret(1, "a body text line number 0", 2), h.caret(1, "a body text line number 1", 6));
+    const kept = h.selection.getSelection()!;
+    h.destroy();
+    return { kept, viewer: new WeakRef(h.scroller) };
+  };
+  const { kept, viewer } = open();
+  for (let i = 0; i < 10 && viewer.deref(); i++) {
+    await settle();
+    gc();
+  }
+  assert.equal(viewer.deref(), undefined);
+  assert.equal(kept.text, "body text line number 0 a body");
+  assert.equal(kept.pages[0].rawText, "body text line number 0a body");
+  assert.ok(kept.pages[0].rects.length > 0);
+});
+
+test("the text of old pages is not kept past the limit", () => {
+  const h = createHarness({ maxCachedPages: 8 });
+  const pages = Array.from({ length: 20 }, (_, i) => h.addPage(i + 1, body(`p${i}`)));
+  const known = () => pages.filter((_, i) => h.selection.getPageLayout(i + 1)).length;
+  h.selection.setSelection(h.caret(1, "p0 body text line number 0", 0), h.caret(20, "p19 body text line number 5", 3));
+  for (const p of pages) p.dispose();
+  assert.equal(known(), 20, "a selection keeps its pages");
+  h.selection.clear();
+  assert.equal(known(), 8);
+  h.destroy();
+});
+
+test("text in a field of the host can still be dragged while a selection is there", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const field = new FakeElement("input");
+  p.pageElement.append(field);
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  assert.equal(h.dispatch(p.nodes.get("a body text line number 0")!, "dragstart").defaultPrevented, true);
+  assert.equal(h.dispatch(field, "dragstart").defaultPrevented, false);
+  h.destroy();
+});
+
+test("a viewer inside a part of an editor that can't be edited works", () => {
+  const h = createHarness();
+  h.doc.body.setAttribute("contenteditable", "true");
+  h.scroller.setAttribute("contenteditable", "false");
+  const p = h.addPage(1, body("a"));
+  h.drag(p.textLayer, [60, 67], [150, 67]);
+  assert.ok(h.selection.getSelection());
+  assert.ok(copyAt(h, p.textLayer).text);
+  h.destroy();
+});
+
+test("a page that is rendered again gets the browser's own selection back", () => {
+  const h = createHarness();
+  const cleared: number[] = [];
+  const p = h.addPage(1, body("a"));
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  const writes = h.native.writes;
+  h.native.removeAllRanges();
+  p.register();
+  assert.equal(h.native.writes, writes + 1, "the menu of the right mouse button copies it");
+  // Not while something is being typed, and not when the user has selected something else
+  const field = new FakeElement("input");
+  h.doc.body.append(field);
+  field.focus();
+  p.register();
+  assert.equal(h.native.writes, writes + 1);
+  assert.deepEqual(cleared, []);
+  h.destroy();
+});
+
+test("text that the host cuts up in place breaks neither a drag nor the paint", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  p.nodes.get("a body text line number 0")!.data = "a bo";
+  h.drag(p.textLayer, [60, 67], [150, 87]);
+  assert.ok(h.selection.getSelection());
   h.destroy();
 });

@@ -87,20 +87,24 @@ export function attachTextglide(viewer: PdfViewerLike, options: AttachTextglideO
   const { enablePermissions = false, ...selectionOptions } = options;
   /** Latest render per page. A newer render, an eviction or another document makes an older one stale. */
   const mounted = new Map<number, { textLayer: HTMLElement; dispose?: () => void }>();
-  let copyAllowed: Promise<boolean> | null = null;
+  let permission: { of: object; copy: Promise<boolean> } | null = null;
 
   const readText = async (page: PdfPageLike) =>
     // The text layer is built without normalization, so ask for the same strings
     (await page.getTextContent({ disableNormalization: true })) as { items: PdfTextItemLike[]; styles?: PdfTextStyles };
 
-  const mayCopy = (): Promise<boolean> =>
-    (copyAllowed ??= !enablePermissions
-      ? Promise.resolve(true)
-      : Promise.resolve(viewer.pdfDocument?.getPermissions?.()).then(
-          (flags) => !flags || Array.from(flags).includes(PERMISSION_COPY),
-        ));
+  const mayCopy = (): Promise<boolean> => {
+    const { pdfDocument } = viewer;
+    if (!enablePermissions || !pdfDocument) return Promise.resolve(!enablePermissions);
+    if (permission?.of !== pdfDocument) {
+      const flags = Promise.resolve(pdfDocument.getPermissions?.());
+      permission = { of: pdfDocument, copy: flags.then((all) => !all || Array.from(all).includes(PERMISSION_COPY)) };
+    }
+    return permission.copy;
+  };
 
   const loadPageLayout = async (pageNumber: number): Promise<PageLayout | null> => {
+    if (!(await mayCopy())) return null;
     const page = await viewer.pdfDocument?.getPage(pageNumber);
     if (!page) return null;
     const rotation = (page.rotate + viewer.pagesRotation) % 360;
@@ -155,7 +159,6 @@ export function attachTextglide(viewer: PdfViewerLike, options: AttachTextglideO
 
   const onPagesDestroy = () => {
     mounted.clear();
-    copyAllowed = null;
     controller.reset();
   };
 

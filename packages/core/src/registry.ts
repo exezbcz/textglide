@@ -65,10 +65,11 @@ export class PageRegistry {
   cacheLayout(layout: PageLayout, pinnedRange?: { startPage: number; endPage: number } | null): void {
     this.layoutCache.delete(layout.page);
     this.layoutCache.set(layout.page, layout);
-    this.evictIfNeeded(pinnedRange);
+    this.trim(pinnedRange);
   }
 
-  private evictIfNeeded(pinnedRange?: { startPage: number; endPage: number } | null): void {
+  /** Forget the pages used longest ago, except those on screen and those in the pinned range. */
+  trim(pinnedRange?: { startPage: number; endPage: number } | null): void {
     if (this.layoutCache.size <= this.maxCachedPages) return;
     for (const page of this.layoutCache.keys()) {
       if (this.layoutCache.size <= this.maxCachedPages) break;

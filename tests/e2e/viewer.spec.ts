@@ -132,6 +132,23 @@ test.describe("attachTextglide on the stock PDFViewer", () => {
     }
   });
 
+  test("select all gives out no more of a document that forbids copying than PDF.js does", async ({ page }) => {
+    const pasted: string[] = [];
+    for (const mode of ["&native", ""]) {
+      await openViewer(page, `pdf=long:3&permissions&forbidCopy${mode}`);
+      await page.waitForTimeout(400);
+      await page.evaluate(() => {
+        window.v.viewer.container.tabIndex = 0;
+        window.v.viewer.container.focus();
+      });
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => window.v.text())).toBeNull();
+      pasted.push(await paste(page));
+    }
+    expect(pasted[1]).toBe(pasted[0]);
+  });
+
   // Without this, a class renamed in PDF.js would let the tests below pass while the boxes are back
   test("PDF.js on its own paints boxes where these tests look for them", async ({ page }) => {
     await openViewer(page, "pdf=long:3&native");

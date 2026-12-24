@@ -13,7 +13,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
 const query = new URLSearchParams(location.search);
 const eventBus = new EventBus();
 const linkService = new PDFLinkService({ eventBus });
-const viewer = new PDFViewer({ container: document.getElementById("container") as HTMLDivElement, eventBus, linkService });
+const viewer = new PDFViewer({ container: document.getElementById("container") as HTMLDivElement, eventBus, linkService, enablePermissions: query.has("permissions") });
 linkService.setViewer(viewer);
 
 const attach = () =>
