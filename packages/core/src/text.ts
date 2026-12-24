@@ -99,8 +99,8 @@ const DOTLESS_BASE: Record<string, string> = {
 // Acute accent only combines with vowels/consonants that legitimately take acute (avoids turning English `it´s` into `itś`!)
 const ACUTE_BASES = new Set("AEIOUYaeiouyCcLlNnRrSsZz\u0131");
 const ENGLISH_APOSTROPHE_RE = /([A-Za-z])\u00B4([stmd]|re|ve|ll)(?![A-Za-z])/gu;
-/** Those that are no words of another language with an accent: "it´s", but not the Polish "co´s". */
-const SURE_APOSTROPHE_RE = /(?<!\p{L})(it|that|what|s?he|t?here|who|let|how|where|I|you|we|they|[A-Za-z]+(?=\u00B4(?:re|ve|ll))|[A-Za-z]*n(?=\u00B4t))\u00B4(s|t|m|d|re|ve|ll)(?!\p{L})/giu;
+/** Those that are no words of another language with an accent: "it´s", but not the Polish "co´s" and "i´s´c". */
+const SURE_APOSTROPHE_RE = /(?<!\p{L})(it|that|what|s?he|t?here|who|let|how|where|I|you|we|they|[A-Za-z]+(?=\u00B4(?:re|ve|ll))|[A-Za-z]*n(?=\u00B4t))\u00B4(s|t|m|d|re|ve|ll)(?![\p{L}\u00B4])/giu;
 // Formulas have their hats on Greek letters and ℓ too
 const SPLIT_ACCENT_BEFORE_RE = /([\u02C7\u00B4\u02DA\u00A8\u02C6\u02DC\u00AF])([A-Za-z\u0131\u0237]|(?<=[\u02C6\u02DC\u00AF])[Α-Ωα-ωϕϑϵℓ])/gu;
 const SPLIT_ACCENT_AFTER_RE = /([A-Za-z\u0131\u0237])([\u02DA\u00A8]|[\u02C7\u00B4\u02C6\u02DC\u00AF](?![A-Za-z\u0131\u0237]))/gu;
@@ -203,16 +203,24 @@ export type ExtractTextOptions = {
 const CJK_END_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]$/u;
 const CJK_START_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFF65]/u;
 
+/** What stands before "or" while its other half is still to come: "over- or underestimation". Not "ten", which begins "tenor". */
+const BEFORE_OR_RE =
+  /^(?:pre|post|pro|over|under|up|down|in|out|on|off|left|right|north|south|east|west|fore|back|uni|bi|di|tri|tetra|mono|poly|multi|single|double|one|two|three|four|five|six|seven|eight|nine|first|second|third|half|full|inter|intra|extra|hyper|hypo|sub|super|supra|infra|ultra|macro|micro|meso|nano|homo|hetero|endo|exo|para|ferro|dia|anti|non|semi|quasi|iso|electro|photo|hydro|thermo|auto|allo|cis|trans|de|re|short|long|low|high|mid)$/iu;
+/** The same before "to", for a range: "mid- to late nineties". Prefixes don't stand there, and "in-to" is a word. */
+const BEFORE_TO_RE = /^(?:one|two|three|four|five|six|seven|eight|nine|first|second|third|single|double|short|long|low|high|mid|small|large|early|medium|mild|light|near|left|right|top)$/iu;
+
 /**
  * Whether the hyphen at the end of a line waits for a later word, as in "pre- and post-training". Few words end in
- * "and", but many in "or" and "to", so those need the later word to have a hyphen too: "first- or second-order".
+ * "and", but many in "or" and "to". There the later word can settle it with a hyphen of its own, as in "first- or
+ * second-order", or the one before does.
  */
 function isSuspended(before: string, line: string): boolean {
-  if (!/[\p{L}\p{N}]\p{M}*[-\u2010]$/u.test(before.slice(-8))) return false;
-  if (/^(?:and|und|oder|bis)(?!\S)/u.test(line)) return true;
+  const [, word] = /([\p{L}\p{M}]+|\p{N}+)[-\u2010]$/u.exec(before.slice(-24)) ?? [];
+  if (!word) return false;
+  if (/^(?:and|und|oder|bis)(?!\S)/u.test(line) || /^(?:or|to)\s+[\p{L}\p{N}]+[-\u2010]\p{L}/u.test(line)) return true;
+  const [, link] = /^(or|to)(?!\S)/u.exec(line) ?? [];
   // Nobody breaks a word after one letter or a number
-  const short = /(?:^|[^\p{L}\p{M}])(?:\p{L}|\p{N}+)[-\u2010]$/u.test(before.slice(-12));
-  return (short ? /^(?:or|to)\s/u : /^(?:or|to)\s+[\p{L}\p{N}]+[-\u2010]\p{L}/u).test(line);
+  return link !== undefined && (/^(?:\p{L}|\p{N}+)$/u.test(word) || (link === "or" ? BEFORE_OR_RE : BEFORE_TO_RE).test(word));
 }
 
 /** Two lines of one paragraph as one. `next` may be only the first part of `line`. */

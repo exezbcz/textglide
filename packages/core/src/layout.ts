@@ -167,7 +167,8 @@ const isUnit = ({ text }: InternalRun) => /^\s*(?:[\p{Sc}%‰]|\p{Lu}{3}|Kč|zł
 
 /**
  * Whether one side holds figures that belong to the words beside them, as in a balance sheet. That is a table, not two
- * columns. Prose beside a table of numbers is two columns: its lines are long and fill their side, and labels don't.
+ * columns. Prose beside a table of numbers is two columns: its lines are long and fill their side. Labels don't, or
+ * each of them has its figures at its own height.
  */
 function holdsFigures(side: readonly InternalRun[], words: readonly InternalRun[], medianEm: number): boolean {
   const figures = side.filter(isFigure).sort((a, b) => a.rect.y - b.rect.y);
@@ -192,7 +193,16 @@ function holdsFigures(side: readonly InternalRun[], words: readonly InternalRun[
     const prose = line.runs.filter((run) => !isFigure(run) && !/(?:\.\s?){4}/u.test(run.text));
     return prose.reduce((sum, run) => sum + run.rect.width, 0) > width * 0.8;
   });
-  return full.length <= lines.length * 0.5;
+  if (full.length <= lines.length * 0.5) return true;
+  // Labels start with a capital or a number, and most lines of a sentence don't
+  const labels = full.filter(({ runs }) => /^\s*[\p{Lu}\p{N}]/u.test(runs.reduce((a, b) => (b.rect.x < a.rect.x ? b : a)).text));
+  if (labels.length <= full.length * 0.5) return false;
+  const middle = ({ y, height }: NormalizedRect) => y + height / 2;
+  let next = 0;
+  return full.every(({ box }) => {
+    while (next < figures.length && middle(figures[next].rect) < middle(box) - medianEm * 0.3) next++;
+    return next < figures.length && middle(figures[next].rect) < middle(box) + medianEm * 0.3;
+  });
 }
 
 function findColumnCut(runs: readonly InternalRun[], medianEm: number): number | null {
@@ -439,6 +449,19 @@ function turnForeignParts(runs: readonly InternalRun[], medianEm: number): Inter
 
 const LONE_ACCENT_RE = /^\s*[ˇ´˚¨ˆ˜`¯]\s*$/u;
 
+/** About how wide the first letter of a run is, or 0 when it starts with something else. Kept, because every accent of a line asks. */
+const firstLetters = new WeakMap<InternalRun, number>();
+function firstLetterOf(run: InternalRun): number {
+  let width = firstLetters.get(run);
+  if (width === undefined) {
+    // Letters are about as wide as each other, capitals, "m" and "w" wider, and signs and spaces half as wide
+    const letters = /^\p{L}/u.test(run.text) ? [...run.text].reduce((sum, sign) => sum + (/\p{L}/u.test(sign) ? 1 : 0.5), 0) : Infinity;
+    width = Math.min(run.rect.width, (run.rect.width / letters) * (/^[\p{Lu}mw]/u.test(run.text) ? 1.4 : 1.2));
+    firstLetters.set(run, width);
+  }
+  return width;
+}
+
 /**
  * Where a run starts for the order of a line. TeX prints Č from two glyphs when its font has none, and the
  * accent of a wide capital starts further right than the word does. It still comes before that word.
@@ -447,11 +470,9 @@ function startInLine(run: InternalRun, line: readonly InternalRun[]): number {
   const { x, width } = run.rect;
   if (!LONE_ACCENT_RE.test(run.text)) return x;
   let base = -Infinity;
-  for (const { rect, text } of line) {
-    // Letters are about as wide as each other, capitals, "m" and "w" wider, and signs and spaces half as wide
-    const letters = [...text].reduce((sum, sign) => sum + (/\p{L}/u.test(sign) ? 1 : 0.5), 0);
-    const firstLetter = Math.min(rect.width, (rect.width / letters) * (/^[\p{Lu}mw]/u.test(text) ? 1.4 : 1.2));
-    if (rect.x > base && rect.x < x && x + width / 2 < rect.x + firstLetter && /^\p{L}/u.test(text)) base = rect.x;
+  for (const other of line) {
+    const from = other.rect.x;
+    if (from > base && from < x && x + width / 2 < from + firstLetterOf(other)) base = from;
   }
   return base > -Infinity ? base - 1e-9 : x;
 }

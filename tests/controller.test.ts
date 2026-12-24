@@ -1192,6 +1192,15 @@ test("a selection that begins in text of the host's own, or takes a whole elemen
   assert.equal(select(node, 0, p.nodes.get(line)!, 4), undefined);
   assert.equal(select(p.nodes.get(line)!, 0, node, 4), undefined);
   assert.equal(select(element, 0, element, 1), undefined, "selectAllChildren");
+  // A search has drawn this text anew, and nobody told us
+  const found = new FakeText("text", p.nodes.get(line)!.box);
+  p.textLayer.append(found);
+  assert.equal(select(found, 0, found, 4), undefined, "never the text of the selection before");
+  assert.equal(select(p.nodes.get(line)!, 0, found, 4), undefined);
+  // PDF.js has spaces in spans of their own, and a handle can stop in one
+  const space = new FakeText(" ", p.nodes.get(line)!.box);
+  p.textLayer.append(space);
+  assert.equal(select(p.nodes.get(line)!, 0, space, 1), "a body");
   // What is left of ours after a render: the page, or an empty place in it
   const place = new FakeElement("div", "place");
   p.pageElement.append(place, new FakeElement("i"));

@@ -432,10 +432,12 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (native.isCollapsed || !native.rangeCount) return false;
     if (!container.contains(native.getRangeAt(0).commonAncestorContainer)) return true;
     const pages = [...registry.mounted.values()];
-    const theirs = [native.anchorNode, native.focusNode].filter(
-      (node) => node && !registry.textNodeToCaretBase.has(node as Text) && !pages.some((mp) => mp.textLayer.contains(node)),
-    ) as Node[];
-    if (theirs.some((node) => node.nodeType === 3)) return true;
+    const unknown = [native.anchorNode, native.focusNode].filter((node) => node && !registry.textNodeToCaretBase.has(node as Text)) as Node[];
+    const theirs = unknown.filter((node) => !pages.some((mp) => mp.textLayer.contains(node)));
+    const texts = unknown.filter((node) => node.nodeType === 3) as Text[];
+    // Also text on a page that a search has drawn anew: only the browser knows what is selected there. Spaces are
+    // never known, and one end in them is fine
+    if (texts.length === 2 || texts.some((node) => theirs.includes(node) || node.data.trim())) return true;
     const onPage = (node: Node) =>
       pages.some((mp) => mp.pageElement !== node && mp.pageElement.contains(node) && !node.contains(mp.textLayer));
     return theirs.length === 2 && theirs.every(onPage) && native.toString().trim() !== "";

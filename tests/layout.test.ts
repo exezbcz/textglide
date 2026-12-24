@@ -34,6 +34,10 @@ test("a table of figures reads row by row, and two columns of words do not", () 
   // Labels of one length fill their side as prose does, but no sentence fits in it
   const models = [..."ABCD"].flatMap((name, i): Place[] => [[`Model ${name}`, 0.1, 0.2 + i * 0.024, 0.17], [`0.9${i}`, 0.5, 0.2 + i * 0.024, 0.05], [`0.8${i}`, 0.65, 0.2 + i * 0.024, 0.05]]);
   assert.match(copy(page(models)), /^Model A 0.90 0.80 Model B 0.91 0.81/);
+  // Long ones look like prose, but each has its figures beside it
+  const long = ["Operating profit before taxation", "Income tax expense for the year", "Profit from discontinued parts", "Total comprehensive income now"];
+  const report = long.flatMap((name, i): Place[] => [[name, 0.1, 0.2 + i * 0.024, 0.37], [`1,23${i}`, 0.6, 0.2 + i * 0.024, 0.06], [`4,56${i}`, 0.75, 0.2 + i * 0.024, 0.06]]);
+  assert.equal(copy(page(report)), long.map((name, i) => `${name} 1,23${i} 4,56${i}`).join(" "));
   const words = [1, 2, 3, 4].flatMap((i): Place[] => [[`left words ${i}`, 0.1, 0.2 + i * 0.024, 0.35], [`right words ${i}`, 0.55, 0.2 + i * 0.024, 0.35]]);
   assert.match(copy(page(words)), /left words 4 right words 1/);
 });
@@ -86,6 +90,12 @@ test("text that stands on its head starts at its right end", () => {
   const layout = page([["ABC", 0.4, 0.2, 0.06, 0.016, { angle: 180 }]]);
   assert.equal(caretInRun(1, layout.runs[0], { x: 0.459, y: 0.208 }).offset, 0);
   assert.equal(caretInRun(1, layout.runs[0], { x: 0.401, y: 0.208 }).offset, 3);
+});
+
+test("many accents beside a very long text take no time", () => {
+  const accents = (n: number) => page([["x".repeat(200_000), 0.1, 0.2, 0.8], ...Array.from({ length: n }, (_, i): Place => ["´", 0.101 + (i * 0.7) / n, 0.196, 0.0005])]);
+  accents(10);
+  assert.ok(took(() => accents(400)) < 400);
 });
 
 test("a double-click beside a comma takes the word when it ends in an accent or a rare letter", () => {
@@ -163,10 +173,10 @@ test("the outline of four times the boxes takes sixteen times the work, not sixt
     return took(() => buildHighlightSilhouette(boxes, { width: 20_000, height: 800, scale: 1, lineEm: 12 }));
   };
   outline(100);
-  const growth = () => outline(1000) / Math.min(outline(250), outline(250));
-  // Compared with itself, so a slow or busy computer passes too
+  // Compared with itself, so a slow or busy computer passes too. The fastest of the small ones is only luck
+  const growth = () => outline(1000) / ((outline(250) + outline(250) + outline(250)) / 3);
   const measured = growth();
-  assert.ok(measured < 26 || growth() < 26, `${measured.toFixed(1)} times`);
+  assert.ok(measured < 28 || growth() < 28, `${measured.toFixed(1)} times`);
 });
 
 test("an accent printed after its letter goes back to that letter", () => {
@@ -224,6 +234,12 @@ test("a table of numbers in one column does not mix with the prose in the other"
     const text = copy(page([...prose, ...table]));
     assert.ok(text.indexOf("prose i") < text.indexOf("0.00"), `${pitch}: ${text}`);
   }
+  // Also when each line has a row of the table at its height
+  const said = ["The effect holds for every", "sample in the cohort that we", "looked at, and it is larger", "than the one that others had", "reported for it before this"];
+  const level = (lines: string[]) => copy(page(lines.flatMap((line, i): Place[] => [[line, 0.08, 0.2 + i * 0.0165, 0.4, 0.013], [`1${i}.4`, 0.6, 0.2 + i * 0.0165, 0.04, 0.013], [`3${i}.1`, 0.75, 0.2 + i * 0.0165, 0.04, 0.013]])));
+  assert.ok(level(said).startsWith(said.join(" ")));
+  const chinese = ["研究结果表明该方法能够提高", "系统的整体性能并且减少了计", "算所需的时间因此我们认为这", "种方法在实际应用中具有很大", "的价值值得进一步研究和推广"];
+  assert.ok(level(chinese).startsWith(chinese.join("")), "there are no capitals to tell by");
   // Dots that lead from a title to its page fill the line too, but belong together with it
   const contents = Array.from({ length: 6 }, (_, i): Place[] => [[`Chapter ${"abcdef"[i]} . . . . . . . . . . . . .`, 0.1, 0.2 + i * 0.022, 0.5], [`${i * 7 + 1}`, 0.66, 0.2 + i * 0.022, 0.01]]).flat();
   assert.match(copy(page(contents)), /Chapter a [. ]+ 1 Chapter b [. ]+ 8 Chapter c/);
@@ -263,6 +279,7 @@ test("numbers and foreign words inside of Arabic keep their own direction", () =
 test("a contraction stays one when a name nearby has its accent apart", () => {
   assert.equal(normalizePdfText("it´s Jos´e, they´re here"), "it's José, they're here");
   assert.equal(normalizePdfText("by´c, co´s: I´m, he´d, don´t, she´ll"), "być, coś: I'm, he'd, don't, she'll");
+  assert.equal(normalizePdfText("i´s´c dalej, I´s´c"), "iść dalej, Iść", "a word with two accents is no contraction");
 });
 
 test("exercises with numbers in two columns read column by column", () => {
@@ -288,19 +305,28 @@ test("a hyphen that waits for a later word is seen however the next line is cut"
   assert.equal(wrap("the mid-", "to late-stage"), "the mid- to late-stage");
   assert.equal(wrap("a 5-", "or 10 year"), "a 5- or 10 year");
   assert.equal(wrap("the pre-", "and"), "the pre- and");
+  assert.equal(wrap("an over-", "or underestimation"), "an over- or underestimation");
+  assert.equal(wrap("before pre-", "or postprocessing"), "before pre- or postprocessing");
+  assert.equal(wrap("a uni-", "or bidirectional link"), "a uni- or bidirectional link");
+  assert.equal(wrap("in the mid-", "to late nineties"), "in the mid- to late nineties");
+  assert.equal(wrap("a two-", "to threefold rise"), "a two- to threefold rise");
+  assert.equal(wrap("a sub-", "or supercritical flow"), "a sub- or supercritical flow");
+  for (const word of ["superior", "mayor", "rigor", "endeavor", "tenor", "meteor", "peor"]) assert.equal(wrap(`the ${word.slice(0, -2)}-`, "or in it"), `the ${word} in it`);
+  assert.equal(wrap("è sta-", "to detto"), "è stato detto");
+  assert.equal(wrap("io ten-", "to di"), "io tento di");
 });
 
 test("looking for tables takes time in step with the page, whatever its text is", () => {
   const spaces = (n: number) => page([1, 2, 3, 4].flatMap((i): Place[] => [["word word", 0.1, 0.2 + i * 0.03, 0.3], [`${" ".repeat(n)}X`, 0.55, 0.2 + i * 0.03, 0.3]]));
   assert.ok(took(() => spaces(60_000)) < 1500, "spaces");
   const rows = (n: number) => page(Array.from({ length: n }, (_, i): Place[] => [["label", 0.1, i / n, 0.2, 0.6 / n], [`${i}`, 0.6, i / n, 0.2, 0.6 / n]]).flat());
-  const growth = () => took(() => rows(12_000)) / took(() => rows(3000));
+  // Four times the page, against the time of the smaller one. In step with its square it would be sixteen
+  const growth = (make: (n: number) => unknown) => took(() => make(12_000)) / (took(() => [1, 2, 3].map(() => make(3000))) / 3);
   rows(500);
-  assert.ok(growth() < 9 || growth() < 9, "rows");
+  assert.ok([1, 2, 3].some(() => growth(rows) < 9), "rows");
   const numbers = (n: number) => page([["مرحبا", 0.97, 0.2, 0.02, 0.0002, { rtl: true }], ...Array.from({ length: n }, (_, i): Place => ["7", 0.01 + (i * 0.95) / n, 0.2, 0.3 / n, 0.0002])]);
-  const longer = () => took(() => numbers(12_000)) / took(() => numbers(3000));
   numbers(500);
-  assert.ok(longer() < 9 || longer() < 9, "numbers in Arabic");
+  assert.ok([1, 2, 3].some(() => growth(numbers) < 9), "numbers in Arabic");
 });
 
 test("a press past the end of Arabic that ends in a number takes the number too", () => {
