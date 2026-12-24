@@ -272,6 +272,12 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
     removeAllRanges() {
       Object.assign(this, { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 });
     },
+    /** Enough for a range over whole elements. */
+    toString() {
+      const read = (n: FakeNode): string => (n instanceof FakeText ? n.data : n instanceof FakeElement ? n.childNodes.map(read).join("") : "");
+      const { anchorNode: a, focusNode: f } = this;
+      return a instanceof FakeElement && a === f ? a.childNodes.slice(this.anchorOffset, this.focusOffset).map(read).join("") : `${a ? read(a) : ""}${f ? read(f) : ""}`;
+    },
   };
   doc.getSelection = () => native;
 
@@ -1169,4 +1175,98 @@ test("text that the host cuts up in place breaks neither a drag nor the paint", 
   h.drag(p.textLayer, [60, 67], [150, 87]);
   assert.ok(h.selection.getSelection());
   h.destroy();
+});
+
+test("a selection that begins in text of the host's own, or takes a whole element of it, is not ours", () => {
+  const h = createHarness({ shouldIgnoreTarget: (target) => (target as any).closest?.(".note") != null });
+  const p = h.addPage(1, body("a"));
+  const { element, node } = note(p.pageElement, "a comment");
+  const line = "a body text line number 0";
+  const select = (...ends: [FakeNode, number, FakeNode, number]) => {
+    h.selection.setSelection(h.caret(1, line, 0), h.caret(1, line, 6));
+    h.dispatch(h.doc, "selectionchange");
+    h.native.setBaseAndExtent(...ends);
+    h.dispatch(h.doc, "selectionchange");
+    return copyAt(h, element).text;
+  };
+  assert.equal(select(node, 0, p.nodes.get(line)!, 4), undefined);
+  assert.equal(select(p.nodes.get(line)!, 0, node, 4), undefined);
+  assert.equal(select(element, 0, element, 1), undefined, "selectAllChildren");
+  // What is left of ours after a render: the page, or an empty place in it
+  const place = new FakeElement("div", "place");
+  p.pageElement.append(place, new FakeElement("i"));
+  place.append(new FakeElement("i"));
+  assert.equal(select(p.pageElement, 0, p.pageElement, 1), "a body");
+  assert.equal(select(place, 0, place, 1), "a body");
+  h.destroy();
+});
+
+test("a page that is rendered again leaves a new selection somewhere else alone", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const { element, node } = note(h.doc.body, "text of the host");
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  // The page comes back before the browser has reported the change
+  h.native.setBaseAndExtent(node, 0, node, 4);
+  p.register();
+  assert.equal(h.native.anchorNode, node);
+  assert.equal(copyAt(h, element).text, undefined);
+  h.destroy();
+});
+
+test("a handle that comes back from other text to the same place is ours again", () => {
+  const h = createHarness({ shouldIgnoreTarget: () => false });
+  const p = h.addPage(1, body("a"));
+  const { node } = note(p.pageElement, "a comment");
+  const line = "a body text line number 0";
+  h.selection.setSelection(h.caret(1, line, 0), h.caret(1, line, 6));
+  const owned = () => h.scroller.attrs.has("data-textglide-owning");
+  assert.equal(owned(), true);
+  h.native.setBaseAndExtent(p.nodes.get(line)!, 0, node, 4);
+  h.dispatch(h.doc, "selectionchange");
+  assert.equal(owned(), false);
+  h.native.setBaseAndExtent(p.nodes.get(line)!, 0, p.nodes.get(line)!, 6);
+  h.dispatch(h.doc, "selectionchange");
+  assert.equal(owned(), true);
+  h.destroy();
+});
+
+test("pages that arrive for a selection that is gone don't stay past the limit", async () => {
+  const waiting: Array<() => void> = [];
+  const h = createHarness({ maxCachedPages: 8, loadPageLayout: (page) => new Promise((done) => waiting.push(() => done(headless(page)))) });
+  h.addPage(1, body("a"));
+  h.addPage(200, body("z"));
+  const from = h.caret(1, "a body text line number 0", 0);
+  for (let round = 0; round < 10; round++) {
+    h.selection.setSelection(from, h.caret(200, "z body text line number 0", 5));
+    await settle();
+    h.selection.setSelection(from, h.caret(1, "a body text line number 0", 5));
+    waiting.splice(0).forEach((go) => go());
+    for (let i = 0; i < 3; i++) await settle();
+  }
+  const known = Array.from({ length: 200 }, (_, i) => h.selection.getPageLayout(i + 1)).filter(Boolean).length;
+  assert.ok(known <= 8, `${known} pages`);
+  h.destroy();
+});
+
+test("closing a long document with all of it selected looks at each page a few times at most", async () => {
+  const h = createHarness({ maxCachedPages: 8 });
+  const { PageRegistry } = await import("../packages/core/src/registry.ts");
+  const { trim } = PageRegistry.prototype;
+  let trims = 0;
+  PageRegistry.prototype.trim = function (...args) {
+    trims++;
+    return trim.apply(this, args);
+  };
+  try {
+    const pages = Array.from({ length: 100 }, (_, i) => h.addPage(i + 1, [{ text: `page ${i}`, x: 60, y: 60 }]));
+    h.selection.setSelection(h.caret(1, "page 0", 0), h.caret(100, "page 99", 4));
+    trims = 0;
+    for (const p of pages) p.dispose();
+    await settle();
+    assert.ok(trims > 0 && trims < 5, `${trims}`);
+  } finally {
+    PageRegistry.prototype.trim = trim;
+    h.destroy();
+  }
 });

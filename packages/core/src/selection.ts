@@ -247,6 +247,17 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const pinnedRange = () =>
     current ? { startPage: current.start.page, endPage: current.end.page } : null;
 
+  /** Once for all pages that go together, such as those of a viewer that is closed. */
+  let trimming = false;
+  const trimSoon = () => {
+    if (trimming) return;
+    trimming = true;
+    queueMicrotask(() => {
+      trimming = false;
+      registry.trim(pinnedRange());
+    });
+  };
+
   const setOwning = (owning: boolean) => {
     ownsCopy = owning;
     if (owning) container.setAttribute("data-textglide-owning", "true");
@@ -414,12 +425,20 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   };
 
   /**
-   * Whether the user selected text that isn't ours, such as a comment that lies on the page. What a re-render
-   * leaves of our own selection ends in elements, because its text nodes are gone.
+   * Whether the user selected something that isn't ours: outside of the viewer, or a comment that lies on a page.
+   * What a re-render leaves of our own selection ends in elements, because its text nodes are gone.
    */
   const isForeign = (native: Selection): boolean => {
-    const ends = [native.anchorNode, native.focusNode].filter((node) => node?.nodeType === 3) as Text[];
-    return !native.isCollapsed && ends.length > 0 && !ends.some((node) => registry.textNodeToCaretBase.has(node));
+    if (native.isCollapsed || !native.rangeCount) return false;
+    if (!container.contains(native.getRangeAt(0).commonAncestorContainer)) return true;
+    const pages = [...registry.mounted.values()];
+    const theirs = [native.anchorNode, native.focusNode].filter(
+      (node) => node && !registry.textNodeToCaretBase.has(node as Text) && !pages.some((mp) => mp.textLayer.contains(node)),
+    ) as Node[];
+    if (theirs.some((node) => node.nodeType === 3)) return true;
+    const onPage = (node: Node) =>
+      pages.some((mp) => mp.pageElement !== node && mp.pageElement.contains(node) && !node.contains(mp.textLayer));
+    return theirs.length === 2 && theirs.every(onPage) && native.toString().trim() !== "";
   };
 
   /** Sync real browser Selection to mounted DOM slice so native Cmd+C & context menu work. */
@@ -429,11 +448,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (!native) return;
 
     if (!selection) {
-      if (ownsCopy && native.rangeCount) {
-        const range = native.getRangeAt(0);
-        if (container.contains(range.commonAncestorContainer)) {
-          native.removeAllRanges();
-        }
+      if (ownsCopy && native.rangeCount && container.contains(native.getRangeAt(0).commonAncestorContainer) && !isForeign(native)) {
+        native.removeAllRanges();
       }
       setOwning(false);
       return;
@@ -483,14 +499,17 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     setOwning(true);
   };
 
-  /** Load and cache a page that was never mounted. Resolves to false when it is unavailable. */
-  const loadLayout = async (page: number, pinned: { startPage: number; endPage: number } | null): Promise<boolean> => {
+  /**
+   * Load and cache a page that was never mounted. Resolves to false when it is unavailable. The pages to keep are
+   * asked for when it arrives, because the selection may be another one by then.
+   */
+  const loadLayout = async (page: number, pinned: typeof pinnedRange): Promise<boolean> => {
     const epoch = documentEpoch;
     try {
       const loaded = await loadPageLayout?.(page);
       if (destroyed || epoch !== documentEpoch) return false;
       // The page may have mounted meanwhile; its measured layout is the one carets refer to
-      if (loaded && !registry.getLayout(page)) registry.cacheLayout(loaded, pinned);
+      if (loaded && !registry.getLayout(page)) registry.cacheLayout(loaded, pinned());
     } catch {
       // Reported as unavailable below
     }
@@ -502,10 +521,9 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (!selection.incompletePages.length || !loadPageLayout) return;
     const gen = ++preloadGen;
     const queue = [...selection.incompletePages];
-    const pinned = { startPage: selection.start.page, endPage: selection.end.page };
 
     const worker = async () => {
-      while (queue.length && !destroyed && gen === preloadGen) await loadLayout(queue.shift()!, pinned);
+      while (queue.length && !destroyed && gen === preloadGen) await loadLayout(queue.shift()!, pinnedRange);
     };
     void Promise.all(Array.from({ length: MAX_PARALLEL_LOADS }, worker)).then(() => {
       if (destroyed || gen !== preloadGen || !current) return;
@@ -553,7 +571,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     preloadGen++;
     current = next;
     if (next) collapsedCaret = next.focus;
-    else registry.trim();
+    if (!next?.isDragging) registry.trim(pinnedRange());
 
     const scrollerRect = paintOverlays(next);
     if (!next?.isDragging) {
@@ -933,8 +951,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (gesture) return;
     const native = doc.getSelection();
     if (!native || native.isCollapsed || !native.rangeCount) return;
-    const range = native.getRangeAt(0);
-    if (!container.contains(range.commonAncestorContainer) || isForeign(native)) {
+    if (isForeign(native)) {
       setOwning(false);
       return;
     }
@@ -949,6 +966,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       caretEquals(syncedCarets.anchor, carets.anchor) &&
       caretEquals(syncedCarets.focus, carets.focus);
     if (isOwnSync || (current && caretEquals(current.start, start) && caretEquals(current.end, end))) {
+      setOwning(current !== null);
       if (settleTimer !== null) scheduleSettle();
       return;
     }
@@ -974,14 +992,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (isEditableNode(event.target) || isEditableNode(doc.activeElement)) return;
 
     const native = doc.getSelection();
-    if (
-      native &&
-      !native.isCollapsed &&
-      native.rangeCount &&
-      (!container.contains(native.getRangeAt(0).commonAncestorContainer) || isForeign(native))
-    ) {
-      return;
-    }
+    if (native && isForeign(native)) return;
 
     const active = doc.activeElement;
     const inContainer =
@@ -1082,7 +1093,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
 
     const gen = ++edgeGen;
     const pinned = { startPage: 1, endPage: Math.max(...missing, ...registry.allKnownPages()) };
-    void Promise.all([...new Set(missing)].map((page) => loadLayout(page, pinned))).then((loaded) => {
+    void Promise.all([...new Set(missing)].map((page) => loadLayout(page, () => (gen === edgeGen ? pinned : pinnedRange())))).then((loaded) => {
       if (destroyed || gen !== edgeGen) return;
       // A loaded edge page may be blank, in which case the search moves one page inwards
       if (loaded.every(Boolean)) applyDocumentEdges(edges, apply);
@@ -1162,7 +1173,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const unregisterPage = (page: number) => {
     pendingMounts.get(page)?.();
     registry.unregister(page);
-    registry.trim(pinnedRange());
+    trimSoon();
   };
 
   /** Returns null while the page has no size. */
@@ -1200,7 +1211,9 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       lastCommittedSig = selectionSignature(refreshed);
       paintOverlays(refreshed);
       // The render took the browser's own selection with it, and the context menu needs that one
-      if (!refreshed || (ownsCopy && !refreshed.isDragging && !isEditableNode(doc.activeElement))) syncNativeSelection(refreshed);
+      const native = doc.getSelection();
+      const isElsewhere = isEditableNode(doc.activeElement) || (native !== null && isForeign(native));
+      if (!refreshed || (ownsCopy && !refreshed.isDragging && !isElsewhere)) syncNativeSelection(refreshed);
       onChange?.(refreshed);
       if (!refreshed) onClear?.();
     }
@@ -1208,7 +1221,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (gesture?.moved) scheduleFrame();
     return () => {
       res.dispose();
-      registry.trim(pinnedRange());
+      trimSoon();
     };
   };
 

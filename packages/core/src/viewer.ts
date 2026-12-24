@@ -159,6 +159,7 @@ export function attachTextglide(viewer: PdfViewerLike, options: AttachTextglideO
 
   const onPagesDestroy = () => {
     mounted.clear();
+    permission = null; // it holds the document
     controller.reset();
   };
 
@@ -178,6 +179,7 @@ export function attachTextglide(viewer: PdfViewerLike, options: AttachTextglideO
       eventBus.off("textlayerrendered", onTextLayerRendered);
       eventBus.off("pagesdestroy", onPagesDestroy);
       mounted.clear();
+      permission = null;
       controller.destroy();
     },
   };
