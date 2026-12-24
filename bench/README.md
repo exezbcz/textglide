@@ -16,10 +16,10 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 84.5 KB | 32.3 KB |
+| textglide (attachTextglide) | 87.9 KB | 33.8 KB |
 | textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 86.4 KB | 33.0 KB |
-| textglide/latex, if you import it | 97.1 KB | 39.1 KB |
+| **textglide in total** | 89.8 KB | 34.5 KB |
+| textglide/latex, if you import it | 97.8 KB | 39.3 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -99,16 +99,16 @@ npm run bench:latex:papers -- folder --download    # 40 papers from arXiv, 70 MB
 
 | Papers | Formulas | Correct | Characters | Wrong |
 | --- | --: | --: | --: | --: |
-| **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,042 (8.7%) | **284 (2.4%)** |
-| Second set, after fixing what it showed | 12,010 | 10,815 (90.0%) | 1,014 (8.4%) | 181 (1.5%) |
-| First set, before anything was changed | 13,668 | 9,575 (70.1%) | 2,881 (21.1%) | 1,212 (8.9%) |
-| First set, now | 13,668 | 11,793 (86.3%) | 1,711 (12.5%) | 164 (1.2%) |
+| **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,024 (8.5%) | **302 (2.5%)** |
+| Second set, after fixing what it showed | 12,010 | 10,815 (90.0%) | 996 (8.3%) | 199 (1.7%) |
+| First set, before anything was changed | 13,668 | 9,575 (70.1%) | 2,859 (20.9%) | 1,234 (9.0%) |
+| First set, now | 13,668 | 11,793 (86.3%) | 1,706 (12.5%) | 169 (1.2%) |
 
-**For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and correcting it gave 2.3%. A review later found that the test let some wrong copies pass: a formula in the place of another one, a lost strike-through and a lost line in a matrix. All four rows are measured with the stricter test. The other rows are flattered, because the reader was improved with those papers.
+**For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and correcting it gave 2.3%. Two reviews later found that the test let some wrong copies pass: a formula in the place of another one, a lost strike-through and a lost line in a matrix. All four rows are measured with the stricter test. The other rows are flattered, because the reader was improved with those papers.
 
-About a third of the 284 came from one font, a newer version of newtx that numbers its letters in its own way: *A* was copied as `\mu` and *V* as `\rightharpoondown`. A font whose letters contradict TeX's numbering is now read by the names in the PDF.
+About a third of the 302 came from one font, a newer version of newtx that numbers its letters in its own way: *A* was copied as `\mu` and *V* as `\rightharpoondown`. A font whose letters contradict TeX's numbering is now read by the names in the PDF.
 
-Papers differ a lot. In the second set, between 62% and 97% is correct now. More than half of what is still wrong is in three papers. In two of those the copy mostly says what the page says, but the authors had typed only a part of it as math: `µm$^2$` comes out as `\mu\mathrm{m}^2`. That counts as wrong here. Most of the rest is a formula cut into pieces, such as the two columns of an aligned system, or joined with a word, a number or a formula beside it. A few are misread: in one small matrix two columns ran together.
+Papers differ a lot. In the second set, between 62% and 97% is correct now. About half of what is still wrong is in three papers. In two of those the copy mostly says what the page says, but the authors had typed only a part of it as math: `µm$^2$` comes out as `\mu\mathrm{m}^2`. That counts as wrong here. Most of the rest is a formula cut into pieces, such as the two columns of an aligned system, or joined with a word, a number or a formula beside it. A few are misread: in one small matrix two columns ran together.
 
 The copies also have 831 formulas that are not in the source, about 490 of them labels in the figures of one paper.
 

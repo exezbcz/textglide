@@ -1,6 +1,6 @@
 # textglide
 
-**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 32 KB, no dependencies.
+**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 34 KB, no dependencies.
 
 [![The same drag over the same page. PDF.js on the left paints overlapping boxes, textglide on the right paints one shape.](https://raw.githubusercontent.com/exezbcz/textglide/main/.github/compare.webp)](https://ondrejpulc.com/textglide)
 
@@ -77,7 +77,7 @@ Everything runs in the browser. There are pictures of each step [on the site](ht
 
 ## What it costs
 
-textglide adds 32 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
+textglide adds 34 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
 
 On a page with 3,000 words, a drag takes **67% less work** than with PDF.js alone. On short pages it is about the same. Main-thread work per mouse move while selecting, in milliseconds:
 
