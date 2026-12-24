@@ -325,6 +325,33 @@ test("a matrix never loses a column, however close its columns are", async () =>
   assert.match(await copied(matrix(0.2)), /\\begin\{pmatrix\} ab \\\\ cd \\end\{pmatrix\}/u);
 });
 
+test("signs alone in the cells of a matrix are columns too", async () => {
+  const signs = (gap: number) => matrix(gap, ["+-", "-+"]).map((letter): Letter => (/^[+-]$/u.test(letter[2]) ? ["CMSY10", letter[2] === "+" ? 0x06 : 0x00, letter[2] === "+" ? "±" : "−", ...(letter.slice(3) as [number, number, number])] : letter));
+  assert.match(await copied(signs(4)), /\\begin\{pmatrix\} \\pm & - \\\\ - & \\pm \\end\{pmatrix\}/u);
+  assert.doesNotMatch(await copied(signs(2.6)), /\\/u);
+});
+
+test("a bracket in the label below an arrow does not end it", async () => {
+  const small = (ch: string, x: number, y: number): Letter => (/[[\]]/u.test(ch) ? ["CMR7", ch.charCodeAt(0), ch, x, y, 2.5, 7] : italic(ch, x, y, 4, 7));
+  const arrow: Letter[] = [["CMSY10", 0x00, "−", 100, 100, 7.8], ["CMSY10", 0x21, "→", 106.1, 100, 10]];
+  const text = await copied([italic("x", 91, 100, 5.7), ...arrow, small("f", 106, 105), small("a", 101.5, 91), small("[", 105.5, 91), small("b", 108, 91), small("]", 112, 91), italic("y", 119, 100, 4.9)]);
+  assert.match(text, /x \\xrightarrow\[\{a\[b\]\}\]\{f\} ?y/u);
+});
+
+test("a page of small letters around sums is read in step with its length", async () => {
+  const dense = (n: number): Letter[] => [["CMEX10", 0x58, "∑", 300, 109, 14.4], ...Array.from({ length: n }, (_, i): Letter => italic("xyz"[i % 3], 60 + (480 * i) / n, 89.4, 480 / n, 6)), italic("x", 316, 100, 5.7), ["CMR10", 0x3d, "=", 325, 100, 7.8], digit("0", 336, 100)];
+  const { cpuUsage } = process;
+  const took = async (n: number) => {
+    const start = cpuUsage();
+    const text = await copied(dense(n));
+    assert.doesNotMatch(text, /\\sum/u, "no sum without its limit");
+    const { user, system } = cpuUsage(start);
+    return (user + system) / 1000;
+  };
+  await took(300);
+  assert.ok((await took(5000)) < 1200);
+});
+
 test("a very long row below a sum takes no time", async () => {
   // Off its centre, so that every part of it could be the limit
   const row = Array.from({ length: 2400 }, (_, i): Letter => italic("xyz"[i % 3], 27 + 0.2 * i, 89.4, 0.19, 6));

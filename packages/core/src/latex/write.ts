@@ -140,8 +140,9 @@ export const sub = (tex: string) => (tex ? `_${/^\\/u.test(tex) ? `{${tex}}` : b
 export const sup = (tex: string) => (tex ? `^${/^\\/u.test(tex) ? `{${tex}}` : braces(tex)}` : "");
 /** Rows of LaTeX. A bracket or star right after a line break would be an option of it, whatever space is between them. */
 export const texRows = (rows: readonly string[]) => rows.map((row, i) => (i ? row.replace(/^\[/u, "{}[").replace(/^\*/u, "{*}") : row)).join(" \\\\ ");
-/** A root. The first closing bracket would end its index. */
-export const root = (body: string, index = "") => `\\sqrt${index && `[${index.includes("]") ? `{${index}}` : index}]`}{${body}}`;
+/** The option of a command. The first closing bracket would end it. */
+export const option = (tex: string) => tex && `[${tex.includes("]") ? `{${tex}}` : tex}]`;
+export const root = (body: string, index = "") => `\\sqrt${option(index)}{${body}}`;
 
 /** Space TeX itself puts between two kinds of symbols, in em. */
 function naturalSpace(a: Kind, b: Kind): number {

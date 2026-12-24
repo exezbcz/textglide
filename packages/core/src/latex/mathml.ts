@@ -39,7 +39,11 @@ function parse(xml: string): Node {
   const root: Node = { tag: "", attrs: new Map(), children: [] };
   const stack = [root];
   const clean = without(without(without(xml, "<!--", "-->"), "<?", "?>"), "<!DOCTYPE", ">");
-  for (const [, closing, name, attributes, empty, text] of clean.matchAll(/<(\/?)([\w:.-]+)(?![\w:.-])((?:[^<>"']|"[^"<]*"|'[^'<]*')*?)(\/?)>|([^<]+)/gu)) {
+  let end = 0;
+  for (const { index, 0: found, 1: closing, 2: name, 3: attributes, 4: empty, 5: text } of clean.matchAll(/<(\/?)([\w:.-]+)(?![\w:.-])((?:[^<>"']|"[^"<]*"|'[^'<]*')*?)(\/?)>|([^<]+)/gu)) {
+    // Nothing is skipped, such as a "<" that starts no tag
+    if (index !== end) throw new Unsure("broken MathML");
+    end += found.length;
     const top = stack.at(-1)!;
     if (text !== undefined) {
       if (text.trim()) top.children.push(decode(text));
@@ -56,13 +60,15 @@ function parse(xml: string): Node {
       if (!empty && stack.push(node) > DEEPEST) throw new Unsure("too deep");
     }
   }
-  if (stack.length > 1) throw new Unsure("broken MathML");
+  if (stack.length > 1 || end < clean.length) throw new Unsure("broken MathML");
   return root;
 }
 
 const VARIANTS = new Map<string | undefined, Alphabet>(Object.entries({
-  normal: "rm", italic: "it", bold: "bf", "bold-italic": "bi", "double-struck": "bb", script: "cal", "bold-script": "cal", fraktur: "frak", "bold-fraktur": "frak", "sans-serif": "sf", monospace: "tt",
+  normal: "rm", italic: "it", bold: "bf", "bold-italic": "bi", "double-struck": "bb", script: "cal", fraktur: "frak", "sans-serif": "sf", monospace: "tt",
 }));
+/** Styles there are in MathML and not here. Without them the letter would be another one. */
+const OTHER_VARIANTS = /^(?:bold-(?:script|fraktur|sans-serif)|sans-serif-(?:bold-)?italic|initial|tailed|looped|stretched)$/u;
 const OPENING = "([{⟨⌊⌈";
 const CLOSING = ")]}⟩⌋⌉";
 
@@ -106,7 +112,9 @@ function readPieces(node: Node): Piece[] {
       const text = tidy(textOf(node));
       if (!text) return [];
       const single = [...text].length === 1;
-      const variant = VARIANTS.get(node.attrs.get("mathvariant")) ?? (node.tag === "mi" && single ? "it" : "rm");
+      const style = node.attrs.get("mathvariant");
+      if (style && OTHER_VARIANTS.test(style)) throw new Unsure(`the style ${style}`);
+      const variant = VARIANTS.get(style) ?? (node.tag === "mi" && single ? "it" : "rm");
       if (/^[a-zA-Z]{2,}(?:\s[a-zA-Z]{2,})*$/u.test(text) && variant === "rm") {
         const name = text.replace(/\s/gu, "\\,");
         return FUNCTIONS.has(text) ? one(commandOf(text), "op", text) : one(`\\mathrm{${name}}`, "ord", name);
@@ -172,6 +180,7 @@ function readPieces(node: Node): Piece[] {
       return [...(open ? pieces(mo(open)) : []), ...inner.flatMap(pieces), ...(close ? pieces(mo(close)) : [])];
     }
     case "mtable": {
+      if (["columnlines", "rowlines", "frame"].some((name) => /solid|dashed/u.test(node.attrs.get(name) ?? ""))) throw new Unsure("a table with lines");
       const rows = kids.map((tr) => {
         if (tr.tag !== "mtr") throw new Unsure(tr.tag);
         return elements(tr).map((td) => (td.tag === "mtd" ? row([td]) : fail(td.tag)));

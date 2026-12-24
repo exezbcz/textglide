@@ -387,11 +387,14 @@ export function scoreDocument(source, copied) {
     }
   }
   const gaps = [{ want: [], got: [] }];
+  /** The formulas that match between one gap and the next. */
+  const between = [];
   let correct = 0;
   for (let i = 0, j = 0; i < want.length || j < got.length; ) {
     const at = i * width + j;
     if (i < want.length && j < got.length && step[2 * at]) {
       correct += step[2 * at];
+      between.push(step[2 * at] === 1 && step[2 * at + 1] === 1 ? want[i] : null);
       i += step[2 * at];
       j += step[2 * at + 1];
       gaps.push({ want: [], got: [] });
@@ -409,6 +412,19 @@ export function scoreDocument(source, copied) {
     gap.parts = gap.got.filter((g) => partOf(g, gap.want));
     gap.got = gap.got.filter((g) => !gap.parts.includes(g));
   }
+  // Of several that are alike, any can be the one that matches: the one too many stands where one is missing
+  const like = (a, b) => a && a.key === b.key && a.display === b.display;
+  for (const [k, gap] of gaps.entries()) {
+    for (const step of [1, -1]) {
+      for (let j = k; gap.want.length > gap.got.length; ) {
+        const match = between[step > 0 ? j : j - 1];
+        if (!match || (j !== k && !like(match, between[step > 0 ? k : k - 1]))) break;
+        j += step;
+        const at = gaps[j].want.length < gaps[j].got.length ? gaps[j].got.findIndex((g) => like(match, g)) : -1;
+        if (at >= 0) gap.got.push(...gaps[j].got.splice(at, 1));
+      }
+    }
+  }
   // What stands elsewhere, such as in a footnote
   const loose = new Map();
   for (const gap of gaps) for (const g of gap.got) loose.set(g.key + g.display, [...(loose.get(g.key + g.display) ?? []), { gap, g }]);
@@ -420,6 +436,8 @@ export function scoreDocument(source, copied) {
       correct++;
       return false;
     });
+  }
+  for (const gap of gaps) {
     gap.want = gap.want.filter((a) => {
       const at = gap.got.findIndex((g) => g.key === a.key || (!BOLD.test(a.key) && !/(?:it|rm):/u.test(g.key) && unbold(g.key) === unbold(a.key)) || (/\\(?:text|hbox|mbox|textrm)\b/u.test(a.tex) && upright(g.key) === upright(a.key)));
       if (at < 0) return true;

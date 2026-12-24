@@ -124,3 +124,17 @@ test("only a line without any thickness is no line", () => {
 test("a bracket inside the index of a root does not end it", () => {
   assert.equal(mathmlToLatex("<math><mroot><mi>x</mi><mrow><mi>a</mi><mo>[</mo><mi>b</mi><mo>]</mo></mrow></mroot></math>"), "\\sqrt[{a[b]}]{x}");
 });
+
+test("a table with lines is given up, since its lines would be lost", () => {
+  for (const array of ["{c|c} a & b \\\\ c & d", "{cc} a & b \\\\ \\hline c & d"]) assert.equal(thereAndBack(`\\left(\\begin{array}${array} \\end{array}\\right)`), null, array);
+  assert.equal(mathmlToLatex('<math><mtable frame="solid"><mtr><mtd><mi>a</mi></mtd></mtr></mtable></math>'), null);
+  assert.ok(mathmlToLatex('<math><mo>(</mo><mtable columnlines="none none" rowlines="none"><mtr><mtd><mi>a</mi></mtd></mtr></mtable><mo>)</mo></math>'));
+});
+
+test("letters in a style that LaTeX has no command for are given up", () => {
+  for (const style of ["bold-sans-serif", "bold-fraktur", "bold-script", "sans-serif-italic", "sans-serif-bold-italic", "looped"]) assert.equal(mathmlToLatex(`<math><mi mathvariant="${style}">x</mi></math>`), null, style);
+});
+
+test("no sign of a broken formula is skipped", () => {
+  for (const broken of ["<mi>x</mi><mo><</mo><mi>y</mi>", "<mi>x</mi><mi>y</mi><", "<mi>x</mi><![CDATA[+]]><mi>y</mi>", "<mi>x</mi><1><mi>y</mi>"]) assert.equal(mathmlToLatex(`<math>${broken}</math>`), null, broken);
+});

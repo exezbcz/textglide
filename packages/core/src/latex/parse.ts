@@ -3,7 +3,7 @@
  * rows, accents and scripts. Whatever is not clear is marked as an error instead of being guessed.
  */
 import type { Glyph, Shape } from "./glyphs.ts";
-import { least, most, root, rowSize, symbolOf, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { least, most, option, root, rowSize, symbolOf, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 const BIG = /^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u;
 const FENCE = /^[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥]$/u;
@@ -149,6 +149,8 @@ export const ACCENTS: Record<string, string> = {
   "´": "acute", "ˊ": "acute", "\u0301": "acute", "`": "grave", "ˋ": "grave", "\u0300": "grave", "˚": "mathring", "\u030a": "mathring",
 };
 
+/** No limit and no label is made of more parts. */
+const LONGEST_LABEL = 200;
 /** Names that carry their subscript below. In prose, a script of the next line can stand under any word. */
 const LIMIT_WORDS = /^(lim|limsup|liminf|sup|inf|max|min|arg|argmax|argmin|det|gcd|Pr|plim|ess|esssup|essinf|colim)$/u;
 
@@ -560,8 +562,8 @@ export class Reader {
   }
   #asked: { boxes?: Box[]; size?: number; small: Box[] } = { small: [] };
 
-  /** The small row centred right above or below a box, and a second one behind it. */
-  #label(op: { x0: number; x1: number; top: number; bottom: number }, size: number, above: boolean, skip: ReadonlySet<Box>, { reach = 0.42, whole = false } = {}): Box[] {
+  /** The small row centred right above or below a box, and a second one behind it. Null when it is far too long for one. */
+  #label(op: { x0: number; x1: number; top: number; bottom: number }, size: number, above: boolean, skip: ReadonlySet<Box>, { reach = 0.42, whole = false } = {}): Box[] | null {
     const rows: Box[] = [];
     let edge = above ? op.top : op.bottom;
     for (let n = 0; n < 3; n++) {
@@ -577,9 +579,11 @@ export class Reader {
       const row = [seeds.reduce((a, b) => (Math.abs(middle(b) - middle(op)) < Math.abs(middle(a) - middle(op)) ? b : a))];
       for (let grown = true; grown; ) {
         grown = false;
+        if (row.length > LONGEST_LABEL) return null;
         const s = spread(row);
         for (const b of near) {
           if (row.includes(b) || b.bottom > s.top - 0.02 || b.top < s.bottom + 0.02) continue;
+          if (b.x0 - s.x1 > 0.55 * b.size || s.x0 - b.x1 > 0.55 * b.size) continue;
           // The space before a word is wider than those of a formula
           const space = row.some((r) => r.char.length > 1 && r.alphabet === "rm") || (b.char.length > 1 && b.alphabet === "rm") ? 0.55 : 0.42;
           if (b.x0 - s.x1 > space * b.size || s.x0 - b.x1 > space * b.size) continue;
@@ -655,7 +659,7 @@ export class Reader {
       // An operator name can be two words: arg max, lim sup. Then the limits are centred below both, and not a part below each
       if (isWord) {
         const next = words.find((w) => this.boxes.includes(w) && Math.abs(w.y - op.y) < 0.02 && w.x0 - op.x1 > 0 && w.x0 - op.x1 < 0.25 * size);
-        const label = next ? this.#label(merge([op, next], {}), size, false, new Set([op, next])) : [];
+        const label = (next && this.#label(merge([op, next], {}), size, false, new Set([op, next]))) ?? [];
         const under = (w: Box) => label.filter((b) => (middle(b) < (op.x1 + next!.x0) / 2) === (w === op));
         const apart = next && [op, next].every((w) => under(w).length && Math.abs(middle(spread(under(w))) - middle(w)) < 0.06 * size + this.slack);
         if (next && label.length && !apart) parts = [op, next];
@@ -666,6 +670,10 @@ export class Reader {
       const fit = { whole: !isWord && !BIG.test(op.char) };
       const below = this.#label(box, size, false, skip, fit);
       const above = isWord ? [] : this.#label(box, size, true, skip, fit);
+      if (!below || !above) {
+        op.error = "a label too long";
+        continue;
+      }
       if (!below.length && !above.length) continue;
       // Scripts beside a symbol in running text can reach under it, but then they aren't centred
       if (!BIG.test(op.char) && ![below, above].every((l) => !l.length || l.every((b) => this.#clear(b, box, size)))) continue;
@@ -686,8 +694,8 @@ export class Reader {
         else if (isWord) {
           const name = parts.map((p) => p.char).join("\\,");
           tex = (parts.length === 1 && symbol ? symbol : name === "lim\\,sup" ? "\\limsup" : name === "lim\\,inf" ? "\\liminf" : `\\operatorname*{${name}}`) + limits;
-        } else if (op.char === "⟶" && high.tex) tex = `\\xrightarrow${low.tex && `[${low.tex}]`}{${high.tex}}`;
-        else if (op.char === "⟵" && high.tex) tex = `\\xleftarrow${low.tex && `[${low.tex}]`}{${high.tex}}`;
+        } else if (op.char === "⟶" && high.tex) tex = `\\xrightarrow${option(low.tex)}{${high.tex}}`;
+        else if (op.char === "⟵" && high.tex) tex = `\\xleftarrow${option(low.tex)}{${high.tex}}`;
         else {
           tex = symbol;
           if (high.tex) tex = `\\overset{${high.tex}}{${tex}}`;
@@ -719,7 +727,7 @@ export class Reader {
       const content = this.#beside({ x0: brace.x0, x1: brace.x1, y: over ? brace.bottom : brace.top }, !over).filter((b) => b !== brace);
       if (!content.length) continue;
       const size = most(content, "size");
-      const label = this.#label(brace, size, over, new Set([brace, ...content]), { reach: 0.8 });
+      const label = this.#label(brace, size, over, new Set([brace, ...content]), { reach: 0.8 }) ?? [];
       const main = this.#baseline(content);
       this.shapes = this.shapes.filter((s) => !(s.rule && s.x0 > brace.x0 - 1 && s.x1 < brace.x1 + 1 && s.y0 > brace.bottom - 0.4 * size && s.y1 < brace.top + 0.4 * size));
       this.#build([brace, ...content, ...label], label.length ? [content, label] : [content], (inner, text) => `\\${over ? "over" : "under"}brace{${inner}}${text ? `${over ? "^" : "_"}{${text}}` : ""}`, {
@@ -852,7 +860,8 @@ export class Reader {
       .sort((a, b) => a[0] - b[0]);
     const cuts: number[] = [];
     let end = spans[0][1];
-    // Columns can be closer than usual, but then no row has a sign beside the gap
+    const lone = /^(bin|rel)$/u;
+    // Columns can be closer than usual, but then no row has a sign beside the gap, with something on its other side
     const free = (x: number) =>
       lines.length > 1 && lines.every((line) => {
         const row = [...line].filter((b) => b.centred || b.size > 0.87 * size).sort((a, b) => a.x0 - b.x0);
@@ -860,7 +869,9 @@ export class Reader {
         if (at < 1) return false;
         const [a, b, c] = row.slice(at - 1, at + 2);
         const sign = b.kind === "bin" && c && c.x0 - b.x1 < 0.1 * size;
-        return !/^(bin|rel|punct|op|open)$/u.test(a.kind) && (sign || !/^(bin|rel|punct|close)$/u.test(b.kind)) && b.char !== "mod";
+        // With nothing there, the sign is all there is in its cell
+        const alone = (at === 1 && lone.test(a.kind)) || (at === row.length - 1 && lone.test(b.kind)) || (lone.test(a.kind) && lone.test(b.kind));
+        return alone || (!/^(bin|rel|punct|op|open)$/u.test(a.kind) && (sign || !/^(bin|rel|punct|close)$/u.test(b.kind)) && b.char !== "mod");
       });
     for (const [x0, x1] of spans) {
       if (x0 - end > 0.72 * size || (!cases && x0 - end > 0.35 * size && free((x0 + end) / 2))) cuts.push((x0 + end) / 2);

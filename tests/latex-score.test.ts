@@ -226,4 +226,12 @@ test("a formula in the place of another one is wrong, wherever else it stands", 
   assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and $x$."), { correct: 1, fallback: 0, wrong: 1, repeated: 0 });
   assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and y, again $x$, then"), { correct: 1, fallback: 0, wrong: 1, repeated: 0 }, "nobody can tell these two apart, so it counts against us");
   assert.deepEqual(counts("On $x$ and $y$.", "On $x$ and $y$ and $x$."), { correct: 2, fallback: 0, wrong: 0, repeated: 1 });
+  assert.deepEqual(counts("On $y$ and $x$.", "On $x$ and $x$."), { correct: 1, fallback: 0, wrong: 1, repeated: 0 }, "from the other side");
+  assert.deepEqual(counts("On $y$, $x$ and $x$.", "On $x$, $x$ and $x$."), { correct: 2, fallback: 0, wrong: 1, repeated: 0 }, "however many stand between");
+});
+
+test("one copy never stands for two formulas", () => {
+  const { correct, style, wrong } = scoreDocument("$x$ $a$ $b$ $$x$$ $c$", "$$x$$ $z$ $a$ $b$ $c$");
+  assert.deepEqual([correct, style, wrong].reduce((a, b) => a + b), 5, "five formulas were copied");
+  assert.equal(wrong, 1);
 });
