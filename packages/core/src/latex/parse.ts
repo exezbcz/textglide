@@ -727,7 +727,11 @@ export class Reader {
       const content = this.#beside({ x0: brace.x0, x1: brace.x1, y: over ? brace.bottom : brace.top }, !over).filter((b) => b !== brace);
       if (!content.length) continue;
       const size = most(content, "size");
-      const label = this.#label(brace, size, over, new Set([brace, ...content]), { reach: 0.8 }) ?? [];
+      const label = this.#label(brace, size, over, new Set([brace, ...content]), { reach: 0.8 });
+      if (!label) {
+        brace.error = "a label too long";
+        continue;
+      }
       const main = this.#baseline(content);
       this.shapes = this.shapes.filter((s) => !(s.rule && s.x0 > brace.x0 - 1 && s.x1 < brace.x1 + 1 && s.y0 > brace.bottom - 0.4 * size && s.y1 < brace.top + 0.4 * size));
       this.#build([brace, ...content, ...label], label.length ? [content, label] : [content], (inner, text) => `\\${over ? "over" : "under"}brace{${inner}}${text ? `${over ? "^" : "_"}{${text}}` : ""}`, {
@@ -860,7 +864,8 @@ export class Reader {
       .sort((a, b) => a[0] - b[0]);
     const cuts: number[] = [];
     let end = spans[0][1];
-    const lone = /^(bin|rel)$/u;
+    // An implication has as much space around it as a narrow column
+    const lone = (b: Box) => /^(bin|rel)$/u.test(b.kind) && !/^[⟹⟸⟺]$/u.test(b.char);
     // Columns can be closer than usual, but then no row has a sign beside the gap, with something on its other side
     const free = (x: number) =>
       lines.length > 1 && lines.every((line) => {
@@ -869,8 +874,8 @@ export class Reader {
         if (at < 1) return false;
         const [a, b, c] = row.slice(at - 1, at + 2);
         const sign = b.kind === "bin" && c && c.x0 - b.x1 < 0.1 * size;
-        // With nothing there, the sign is all there is in its cell
-        const alone = (at === 1 && lone.test(a.kind)) || (at === row.length - 1 && lone.test(b.kind)) || (lone.test(a.kind) && lone.test(b.kind));
+        // With nothing there, the sign is all there is in its cell. One right before a number is its minus
+        const alone = (at === 1 && lone(a)) || (at === row.length - 1 && lone(b)) || (lone(a) && lone(b) && c.x0 - b.x1 > 0.2 * size);
         return alone || (!/^(bin|rel|punct|op|open)$/u.test(a.kind) && (sign || !/^(bin|rel|punct|close)$/u.test(b.kind)) && b.char !== "mod");
       });
     for (const [x0, x1] of spans) {

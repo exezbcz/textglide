@@ -420,8 +420,11 @@ export function scoreDocument(source, copied) {
         const match = between[step > 0 ? j : j - 1];
         if (!match || (j !== k && !like(match, between[step > 0 ? k : k - 1]))) break;
         j += step;
-        const at = gaps[j].want.length < gaps[j].got.length ? gaps[j].got.findIndex((g) => like(match, g)) : -1;
-        if (at >= 0) gap.got.push(...gaps[j].got.splice(at, 1));
+        while (gap.want.length > gap.got.length && gaps[j].want.length < gaps[j].got.length) {
+          const at = gaps[j].got.findIndex((g) => like(match, g));
+          if (at < 0) break;
+          gap.got.push(...gaps[j].got.splice(at, 1));
+        }
       }
     }
   }

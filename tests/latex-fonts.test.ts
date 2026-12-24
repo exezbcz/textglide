@@ -331,6 +331,26 @@ test("signs alone in the cells of a matrix are columns too", async () => {
   assert.doesNotMatch(await copied(signs(2.6)), /\\/u);
 });
 
+test("the wide space around an implication is no column", async () => {
+  const row = (y: number, ch: string, sign: boolean): Letter[] => [
+    ...(ch ? [italic(ch, 107, y, 5.7)] : []), ["CMR10", 0x3d, "=", 118.3, y, 7.8], ["CMSY10", 0x29, "⇒", 124.4, y, 10],
+    ...(sign ? [["CMSY10", 0x00, "−", 140, y, 7.8] as Letter] : []), digit("1", sign ? 147.8 : 140, y),
+  ];
+  const both = (a: string, b: string, sign = true): Letter[] => [["CMEX10", 0x12, "(", 100, 114.5, 6], ...row(106, a, sign), ...row(94, b, sign), ["CMEX10", 0x13, ")", 155, 114.5, 6]];
+  assert.doesNotMatch(await copied(both("x", "y")), /&/u);
+  assert.match(await copied(both("x", "y")), /x \\(?:implies|Longrightarrow) ?-1 \\\\ y/u);
+  assert.doesNotMatch(await copied(both("", "", false)), /&/u, "also at the start of every row");
+});
+
+test("a brace never loses its label", async () => {
+  // A label of 300 letters is given up, and so is the brace
+  const label = Array.from({ length: 300 }, (_, i): Letter => italic("xyz"[i % 3], 100 + 0.6 * i, 86, 0.55, 7));
+  const brace = (letters: Letter[]) => copied([...Array.from({ length: 36 }, (_, i): Letter => italic("abc"[i % 3], 100 + 5 * i, 100, 5)), ...[0x7c, 0x7b, 0x7a, 0x7d].map((code, i): Letter => ["CMEX10", code, "z", 100 + 45 * i, 97, 45]), ...letters, ["CMR10", 0x3d, "=", 284, 100, 7.8], digit("0", 296, 100)]);
+  const short = await brace([italic("n", 188, 86, 4, 7)]);
+  assert.match(short, /\\underbrace\{.*\}_\{?n\}?/u, short);
+  assert.doesNotMatch(await brace(label), /\\underbrace/u);
+});
+
 test("a bracket in the label below an arrow does not end it", async () => {
   const small = (ch: string, x: number, y: number): Letter => (/[[\]]/u.test(ch) ? ["CMR7", ch.charCodeAt(0), ch, x, y, 2.5, 7] : italic(ch, x, y, 4, 7));
   const arrow: Letter[] = [["CMSY10", 0x00, "−", 100, 100, 7.8], ["CMSY10", 0x21, "→", 106.1, 100, 10]];
