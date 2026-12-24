@@ -110,6 +110,96 @@ test("keeps only so many pages, the selected ones first", async () => {
   assert.equal(writer.write(first, all(first), {}), undefined);
 });
 
+/** A writer that counts how often it reads a page, and what one that never saw another layout would copy. */
+function counted() {
+  let reads = 0;
+  const writer = latexCopy({ getPage: (n) => (reads++, cm.getPage(n)) });
+  const fresh = async (layout: any, options = {}, range = all(layout)) => {
+    const other = latexCopy({ getPage: (n) => cm.getPage(n) });
+    await other.prepare([layout]);
+    return other.write(layout, range, options);
+  };
+  return { writer, fresh, reads: () => reads };
+}
+
+test("a page is read once, however often it is laid out again at another zoom", async () => {
+  const page = pageOf("\\frac{x+1}{y-1}");
+  const { writer, fresh, reads } = counted();
+  const layout = await layoutOf(cm, page);
+  await writer.prepare([layout]);
+  const text = writer.write(layout, all(layout), {});
+  assert.match(text!, /\\frac/u);
+  const larger = await layoutOf(cm, page, undefined, { scale: 2.5 });
+  assert.notEqual(larger, layout);
+  assert.equal(writer.write(larger, all(larger), {}), text, "at once, without a new prepare");
+  await writer.prepare([larger]);
+  assert.equal(writer.write(larger, all(larger), {}), text);
+  assert.equal(await fresh(larger), text);
+  assert.equal(reads(), 1);
+});
+
+test("measured letters move a little with every zoom", async () => {
+  const page = pageOf("\\frac{x+1}{y-1}");
+  const { writer } = counted();
+  const layout = await layoutOf(cm, page);
+  await writer.prepare([layout]);
+  const text = writer.write(layout, all(layout), {});
+  const moved = (by: number) => ({ ...layout, runs: layout.runs.map((run, i) => ({ ...run, rect: { ...run.rect, x: run.rect.x + (i % 2 ? by : -by) } })) });
+  const formulas: unknown[] = [];
+  const watched = latexCopy({ getPage: (n) => cm.getPage(n), onPage: (found) => void formulas.push(found) });
+  await watched.prepare([layout]);
+  assert.equal(watched.write(moved(0.003), all(layout), {}), text);
+  assert.equal(formulas.length, 1, "nothing to find again");
+  watched.write(moved(0.05), all(layout), {});
+  assert.equal(formulas.length, 2, "this is another page");
+});
+
+test("a page that was read has an answer for every layout at once", async () => {
+  const page = pageOf("\\frac{x+1}{y-1}");
+  const { writer, fresh, reads } = counted();
+  await writer.prepare([await layoutOf(cm, page)]);
+  for (const rotation of [90, 180, 270, 0]) {
+    const turned = await layoutOf(cm, page, undefined, { scale: 1, rotation });
+    const text = writer.write(turned, all(turned), {});
+    assert.notEqual(text, undefined, `turned by ${rotation}`);
+    assert.equal(text, await fresh(turned));
+  }
+  assert.equal(reads(), 1);
+});
+
+test("layouts of a page that follow each other faster than it is read", async () => {
+  const page = pageOf("\\frac{x+1}{y-1}");
+  const { writer, fresh } = counted();
+  const turns = await Promise.all([0, 90, 180, 270].map((rotation) => layoutOf(cm, page, undefined, { scale: 1, rotation })));
+  await Promise.all(turns.map((layout) => writer.prepare([layout])));
+  for (const layout of [...turns].reverse()) {
+    assert.notEqual(writer.write(layout, all(layout), {}), undefined);
+    assert.equal(writer.write(layout, all(layout), {}), await fresh(layout));
+  }
+});
+
+test("the text copied last is only used again for the same selection and options", async () => {
+  const pdf = await openPdf(new URL("../demo/public/samples/latex-paper.pdf", import.meta.url).pathname);
+  const layout = await layoutOf(pdf, 1);
+  const last = all(layout);
+  const ranges = [last, { ...last, endRun: last.endRun >> 1, endOffset: 1 }, { ...last, startRun: 3 }, last];
+  const choices = [{}, { dehyphenate: false }, { normalizeUnicode: false }];
+  const writer = latexCopy({ getPage: (n) => pdf.getPage(n) });
+  await writer.prepare([layout]);
+  const texts = new Set<string>();
+  for (const range of ranges) {
+    for (const options of choices) {
+      const alone = latexCopy({ getPage: (n) => pdf.getPage(n) });
+      await alone.prepare([layout]);
+      const text = writer.write(layout, range, options);
+      assert.equal(text, alone.write(layout, range, options));
+      texts.add(text!);
+    }
+  }
+  assert.ok(texts.size > 3, "the options and ranges make a difference here");
+  await pdf.loadingTask.destroy();
+});
+
 test("never writes two scripts in one place, which LaTeX refuses", () => {
   const box = { alphabet: "it", x0: 0, x1: 10, y: 0, centred: false, size: 10, top: 7, bottom: 0, glyphs: [], math: true, spaced: false } as const;
   const elem = (base: object, sub: Elem[] = [], sup: Elem[] = []): Elem => ({ base: { ...box, ...base } as Elem["base"], sub, sup, x0: 0, x1: 10 });

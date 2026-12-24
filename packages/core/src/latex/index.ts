@@ -1,7 +1,7 @@
 import type { PageLayout, PageTextWriter, PdfTextItemLike } from "../types.ts";
-import { alignItems, readInk, type PageInk, type PdfPageLike } from "./glyphs.ts";
-import { givenFormulas, type StructNode } from "./mathml.ts";
-import { copyWithLatex, findFormulas, type PageFormulas } from "./page.ts";
+import { alignItems, drawingOf, type Drawing, type PdfPageLike } from "./glyphs.ts";
+import { givenFormulas, type GivenFormula, type StructNode } from "./mathml.ts";
+import { copierOf, findFormulas, type Copier, type LaidOut, type PageFormulas } from "./page.ts";
 
 export type LatexCopyOptions = {
   /** The PDF.js page of a number. Open the document with `fontExtraProperties: true`. */
@@ -15,19 +15,35 @@ export type LatexCopyOptions = {
 type Page = PdfPageLike & { getStructTree?: () => Promise<unknown> };
 type Entry = {
   /** Set when the page was read. Null means that its text stays plain. */
-  read?: { ink: PageInk; tree: StructNode | null } | null;
-  /** The formulas, found for this layout. */
+  read?: { drawing: Drawing; given: GivenFormula[] } | null;
+  /** The layout that the page was made ready for, and what copies it. */
+  made?: PageLayout;
+  copy?: Copier | null;
+  /** The last layout that was found to be like it. */
   layout?: PageLayout;
-  found?: PageFormulas | null;
+  /** The text that was copied last, and from where. Most pages of a selection stay the same while it changes. */
+  from?: string;
+  text?: string | null;
   done: Promise<void>;
 };
+
+/** Whether two layouts hold the same text in the same places. Letters that a browser measured move a little with every zoom. */
+const alike = (a: PageLayout, b: PageLayout) =>
+  a.mainRotation === b.mainRotation && a.runs.length === b.runs.length &&
+  a.runs.every((run, i) => {
+    const other = b.runs[i];
+    return (
+      run.text === other.text && run.itemIndex === other.itemIndex && run.sourceOffset === other.sourceOffset && run.blockId === other.blockId &&
+      (["x", "y", "width", "height"] as const).every((side) => Math.abs(run.rect[side] - other.rect[side]) < 0.01)
+    );
+  });
 
 /** The text items a layout was made of. Its runs know where in them they came from. */
 function itemsOf(layout: PageLayout): PdfTextItemLike[] {
   const items: PdfTextItemLike[] = [];
   for (const { itemIndex, sourceOffset, text } of layout.runs) {
-    const str = (items[itemIndex]?.str ?? "").padEnd(sourceOffset + text.length);
-    items[itemIndex] = { str: str.slice(0, sourceOffset) + text + str.slice(sourceOffset + text.length) };
+    const str = items[itemIndex]?.str ?? "";
+    items[itemIndex] = { str: str.slice(0, sourceOffset).padEnd(sourceOffset) + text + str.slice(sourceOffset + text.length) };
   }
   return Array.from(items, (item) => item ?? { str: "" });
 }
@@ -45,6 +61,7 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
   const pages = new Map<number, Entry>();
   let queue = Promise.resolve();
   let warned = false;
+  let laid = {} as LaidOut;
 
   function load(number: number): Entry {
     const entry: Entry = { done: Promise.resolve() };
@@ -53,12 +70,12 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
       if (pages.get(number) !== entry) return;
       try {
         const page = (await getPage(number)) as Page | undefined;
-        const [ink, tree] = page ? await Promise.all([readInk(page), page.getStructTree?.().catch(() => null)]) : [null];
-        if (ink && !ink.named && !warned) {
+        const [drawing, tree] = page ? await Promise.all([drawingOf(page), page.getStructTree?.().catch(() => null)]) : [null];
+        if (drawing && !drawing.named && !warned) {
           warned = true;
           console.warn("textglide/latex: formulas copy as plain text, because the document was opened without fontExtraProperties: true");
         }
-        entry.read = ink?.named && ink.readable ? { ink, tree: (tree ?? null) as StructNode | null } : null;
+        entry.read = drawing?.named && drawing.readable ? { drawing, given: givenFormulas((tree ?? null) as StructNode | null) } : null;
       } catch {
         // The document was closed, or the page is broken
         entry.read = null;
@@ -67,44 +84,50 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
     return entry;
   }
 
-  function formulas(entry: Entry, layout: PageLayout): PageFormulas | null {
-    if (entry.layout !== layout) {
-      entry.layout = layout;
-      entry.found = null;
-      const { ink, tree } = entry.read!;
-      if (alignItems(ink.glyphs, itemsOf(layout))) {
-        entry.found = findFormulas(ink, layout, givenFormulas(tree));
-        onPage?.(entry.found, layout.page);
-      }
+  /** What copies a page with this layout. Null when its text stays plain, undefined before the page was read. */
+  function copier(entry: Entry, layout: PageLayout): Copier | null | undefined {
+    if (!entry.read) return entry.read;
+    if (entry.layout === layout) return entry.copy;
+    entry.layout = layout;
+    if (entry.made && alike(entry.made, layout)) return entry.copy;
+    Object.assign(entry, { made: layout, copy: null, from: undefined });
+    const ink = entry.read.drawing.read();
+    if (alignItems(ink.glyphs, itemsOf(layout))) {
+      const found = findFormulas(ink, layout, entry.read.given);
+      entry.copy = copierOf(layout, ink, found, laid);
+      onPage?.(found, layout.page);
     }
-    return entry.found!;
+    return entry.copy;
   }
 
   return {
     async prepare(layouts) {
       const wanted = layouts.slice(0, maxPages);
-      for (const { page } of wanted) {
-        const entry = pages.get(page);
-        pages.delete(page);
-        pages.set(page, entry ?? load(page));
+      for (const layout of wanted) {
+        const entry = pages.get(layout.page) ?? load(layout.page);
+        pages.delete(layout.page);
+        pages.set(layout.page, entry);
       }
       for (const page of pages.keys()) if (pages.size > maxPages) pages.delete(page);
       await Promise.all(
         wanted.map(async (layout) => {
           const entry = pages.get(layout.page)!;
-          if (entry.read === undefined) await entry.done;
-          if (entry.read) formulas(entry, layout);
+          if (!entry.read) await entry.done;
+          copier(entry, layout);
         }),
       );
     },
     write(layout, range, options) {
       const entry = pages.get(layout.page);
-      if (!entry || entry.read === undefined) return undefined;
-      const found = entry.read && formulas(entry, layout);
-      return found ? copyWithLatex(layout, entry.read!.ink, found, range, options) : null;
+      const copy = entry && copier(entry, layout);
+      if (!copy) return copy;
+      const from = [range.startRun, range.startOffset, range.endRun, range.endOffset, options.dehyphenate, options.normalizeUnicode].join();
+      if (entry.from !== from) Object.assign(entry, { text: copy(range, options), from });
+      return entry.text;
     },
     reset() {
       pages.clear();
+      laid = {} as LaidOut;
     },
   };
 }

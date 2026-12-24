@@ -27,7 +27,7 @@ Both scripts write their results into the tables below.
 
 KB is 1,000 bytes.
 
-The option that copies [formulas as LaTeX](#formulas) is not in this table, because nobody gets it without importing `textglide/latex`. It adds about 32 KB gzipped.
+The option that copies [formulas as LaTeX](#formulas) is not in this table, because nobody gets it without importing `textglide/latex`. It adds about 39 KB gzipped.
 
 ## Speed
 
@@ -127,7 +127,9 @@ An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong.
 
 The five ways are pdfLaTeX with Computer Modern, Latin Modern and Times, LuaLaTeX with Latin Modern Math, and KaTeX printed by Chrome. The formulas in this repo are also set a sixth way, with the older Times package mathptmx.
 
-**Time.** Reading a page takes about 10 ms, once, when a selection first reaches it, and 30 ms at most. Writing the text of a full page takes about 0.5 ms. Measured on 11 pages in Chromium and WebKit on an Apple M3 Pro.
+**Time.** Reading a page takes about 5 ms, once, when a selection first reaches it, and 8 ms at most. After a zoom most pages are used as they are, and the others take about 3 ms. Writing the text of a full page takes about 0.3 ms, and nothing while the selection on it stays the same: with 48 pages selected, a step of dragging takes 0.1 ms. Measured on an Apple M3 Pro, on 11 pages in Chromium and WebKit, and for the 48 pages on two papers in Node.
+
+**Memory.** A page that was read keeps about 300 KB, for up to 48 pages, and about 460 KB when PDF.js no longer keeps its own list of what the page draws. In the heaviest papers it is 640 and 830 KB. Measured in Node on 925 pages, nearly all from papers.
 
 ### What it doesn't tell you
 

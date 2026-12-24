@@ -7,9 +7,9 @@ import { latexCopy } from "../../packages/core/src/latex/index.ts";
 export const openPdf = (file, options = {}) =>
   getDocument({ data: typeof file === "string" ? new Uint8Array(fs.readFileSync(file)) : file, verbosity: 0, fontExtraProperties: true, ...options }).promise;
 
-export async function layoutOf(pdf, pageNumber, options = { disableNormalization: true }) {
+export async function layoutOf(pdf, pageNumber, options = { disableNormalization: true }, view = { scale: 1 }) {
   const page = await pdf.getPage(pageNumber);
-  return buildPageLayoutFromTextContent(pageNumber, await page.getTextContent(options), page.getViewport({ scale: 1 }));
+  return buildPageLayoutFromTextContent(pageNumber, await page.getTextContent(options), page.getViewport(view));
 }
 
 /** The place of the nth occurrence of a text in a page's runs, before or after it. */

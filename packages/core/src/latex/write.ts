@@ -34,8 +34,30 @@ export type Box = {
 /** A box with its scripts. */
 export type Elem = { base: Box | null; sub: Elem[]; sup: Elem[]; x0: number; x1: number; error?: string };
 
+/** The largest and the smallest of one measure. */
+export function most<K extends string>(list: Iterable<{ [k in K]: number }>, key: K): number {
+  let out = -Infinity;
+  for (const item of list) if (item[key] > out) out = item[key];
+  return out;
+}
+export function least<K extends string>(list: Iterable<{ [k in K]: number }>, key: K): number {
+  let out = Infinity;
+  for (const item of list) if (item[key] < out) out = item[key];
+  return out;
+}
+
 /** Raised when the page does not say clearly enough what the formula is. */
 export class Unsure extends Error {}
+
+/** What keeps this from being read, if anything does. */
+export function unclear(read: () => void): string | undefined {
+  try {
+    read();
+  } catch (error) {
+    if (!(error instanceof Unsure)) throw error;
+    return error.message;
+  }
+}
 
 type Symbol = { name: string; kind: Kind };
 let table: Map<string, Symbol> | null = null;
@@ -64,9 +86,9 @@ export function symbolOf(char: string): Symbol | undefined {
 
 /** Functions without a command of their own in LaTeX. Only names that are no words of a language. */
 const UNNAMED = "arccosh arccot arccsc arcosh arcoth arcsec arcsinh arctanh arsinh artanh csch erf erfc sech sgn".split(" ");
-export const FUNCTIONS = (
+export const FUNCTIONS = new Set((
   "arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim ln log max min Pr sec sin sinh sup tan tanh"
-).split(" ").concat(UNNAMED);
+).split(" ").concat(UNNAMED));
 export const commandOf = (name: string) => (UNNAMED.includes(name) ? `\\operatorname{${name}}` : `\\${name}`);
 
 const STYLE: Record<Alphabet, string> = {

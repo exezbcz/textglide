@@ -56,8 +56,15 @@ test("zooming keeps the formulas", async ({ page }) => {
   await open(page, "doc=equation&latex=1");
   await selectAll(page);
   const before = await copied(page);
-  await page.evaluate(() => window.h.setScale(1.6));
-  expect(await copied(page)).toBe(before);
+  for (const scale of [1.6, 0.8]) {
+    // At once: a copy right after the zoom must not fall back to plain text
+    const text = await page.evaluate(async (next) => {
+      await window.h.setScale(next);
+      return window.h.selection()?.text;
+    }, scale);
+    expect(text).toContain(String.raw`\frac{\exp(s_{ij})}{\sum_{k=1}^n\exp(s_{ik})}`);
+    expect(await copied(page)).toBe(before);
+  }
 });
 
 test("copies as before without the option, and without the fonts' details", async ({ page }) => {

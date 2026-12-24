@@ -1,11 +1,11 @@
 /** Finds the formulas of a page and puts them, as LaTeX, into the text that is copied. */
 import { buildPageLayout, type RawPositionedRun } from "../layout.ts";
 import { extractSliceText, forEachRunSlice, type ExtractTextOptions } from "../text.ts";
-import type { PageLayout } from "../types.ts";
+import type { PageLayout, PageTextRange } from "../types.ts";
 import { SHORT_WORDS, type Glyph, type PageInk, type Shape } from "./glyphs.ts";
 import type { GivenFormula } from "./mathml.ts";
-import { DRAWN, glyphsOf, lostOf, Reader } from "./parse.ts";
-import { FUNCTIONS, join, kindsOf, rowSize, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { DRAWN, glyphsOf, lostOf, Reader, spread } from "./parse.ts";
+import { FUNCTIONS, join, kindsOf, least, most, rowSize, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 export type Formula = {
   tex: string;
@@ -32,13 +32,20 @@ export type PageFormulas = {
 
 const baseChar = (e: Elem) => (e.base && !e.base.tex ? e.base.char : "");
 const hasScripts = (e: Elem) => e.sub.length + e.sup.length > 0;
-const isLetters = (text: string) => /^\p{L}[\p{L}\p{M}]*$/u.test(text);
+const isLetters = (text: string) => /^[A-Za-z]+$/.test(text) || /^\p{L}[\p{L}\p{M}]*$/u.test(text);
 /** Symbols that also stand alone in prose: bullets, footnote marks, arrows. */
 const STRAY = /^[•∙∗*†‡§¶|∣‖{}<>=+−~∼©®✓■□▪▲△▽★◦∘⋅·◯°±×→←↑↓⇒⇐⇔↔⟶⟹/\\]$/u;
 
 type Sort = "math" | "word" | "function" | "letter" | "number" | "operator" | "open" | "close" | "other";
 
+const sorts = new WeakMap<Elem, Sort>();
 function sortOf(e: Elem): Sort {
+  let sort = sorts.get(e);
+  if (!sort) sorts.set(e, (sort = findSort(e)));
+  return sort;
+}
+
+function findSort(e: Elem): Sort {
   const { base } = e;
   if (!base) return "math";
   // A symbol that nobody knows belongs to the formula too, and spoils it
@@ -48,7 +55,7 @@ function sortOf(e: Elem): Sort {
     if (char.length === 1 && hasScripts(e) && !e.error) return "math";
     if (char.length === 1 && /^(it|bi|bf|sf)$/u.test(base.alphabet)) return "letter";
     if (/[Γ-Ωα-ω]/u.test(char) && char.length === 1) return "letter";
-    return FUNCTIONS.includes(char) && base.alphabet === "rm" ? "function" : "word";
+    return base.alphabet === "rm" && FUNCTIONS.has(char) ? "function" : "word";
   }
   if (/^\d/u.test(char)) return hasScripts(e) && !e.error ? "math" : "number";
   if (/^[([{]$/u.test(char)) return "open";
@@ -111,7 +118,8 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
   for (let i = 1; i + 1 < elems.length; i++) {
     if ((sorts[i] === "operator" || kinds[i] === "rel") && baseChar(elems[i]) !== ":" && bold(i - 1) && bold(i + 1) && Math.abs(gap(i) - gap(i + 1)) < 0.05 && gap(i) < 0.5) include(i - 1, i + 1);
   }
-  for (let changed = true; changed; ) {
+  // Everything below grows from what is known to be math
+  for (let changed = math.includes(true); changed; ) {
     changed = false;
     for (let i = 0; i < elems.length; i++) {
       const to = partner.get(i);
@@ -205,12 +213,14 @@ function findClashes(lines: Line[]) {
       const [a, b] = [lines[i], lines[j]];
       const size = Math.max(a.size, b.size);
       if (a.y - b.y > 5 * size) break;
-      const small = [a, b].find((l) => l.size < 0.86 * size && !l.words && l.elems.length < 12);
+      const small = [a, b].some((l) => l.size < 0.86 * size && !l.words && l.elems.length < 12);
+      const least = (small ? 0.35 : -0.15) * size;
+      if (a.bottom - b.top > least) continue;
       for (const p of a.elems) {
         for (const q of b.elems) {
           if (!p.base || !q.base || p.x0 - q.x1 > 0.3 * size || q.x0 - p.x1 > 0.3 * size) continue;
           const apart = p.base.bottom - q.base.top;
-          if (apart > (small ? 0.35 : -0.15) * size) continue;
+          if (apart > least) continue;
           a.clashes.push([p.x0, p.x1]);
           b.clashes.push([q.x0, q.x1]);
         }
@@ -223,28 +233,45 @@ type Line = { elems: Elem[]; size: number; x0: number; x1: number; top: number; 
 type Placed = { x0: number; x1: number; top: number; bottom: number; size?: number };
 type Display = { line: Line; elems: Elem[]; tag: string; glyphs: Glyph[] };
 
+/** Add to one of the lists of a map. */
+function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
 /** Boxes that touch or continue each other form a line. */
 function linesOf(boxes: readonly Box[], slack: number): Box[][] {
   const parent = boxes.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  const order = boxes.map((_, i) => i).sort((a, b) => boxes[b].y - boxes[a].y);
-  for (let p = 0; p < order.length; p++) {
+  const find = (i: number) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const order = boxes.map((box, i) => ({ box, i })).sort((a, b) => b.box.y - a.box.y);
+  const large = most(boxes, "size");
+  let up = 0;
+  for (const { top, y } of boxes) up = Math.max(up, top - y);
+  order.forEach(({ box: a, i }, p) => {
+    // Nothing further down reaches up to this one
+    const reach = 1.6 * large + slack + Math.max(up, a.y - a.bottom);
     for (let q = p + 1; q < order.length; q++) {
-      const [i, j] = [order[p], order[q]];
-      const [a, b] = [boxes[i], boxes[j]];
-      const reach = 1.6 * Math.max(a.size, b.size) + (a.centred ? (a.top - a.bottom) / 2 : 0) + (b.centred ? (b.top - b.bottom) / 2 : 0);
-      if (a.y - b.y > Math.max(reach, 40)) break;
+      const { box: b, i: j } = order[q];
+      const size = a.size > b.size ? a.size : b.size;
+      if (a.y - b.y > reach) break;
+      if (a.y - b.y > 40 && a.y - b.y > 1.6 * size + (a.centred ? (a.top - a.bottom) / 2 : 0) + (b.centred ? (b.top - b.bottom) / 2 : 0)) break;
+      // Nothing is linked over more than this
+      if (a.x0 - b.x1 > 3 * size || b.x0 - a.x1 > 3 * size) continue;
       if (find(i) !== find(j) && linked(a, b, slack)) parent[find(i)] = find(j);
     }
-  }
+  });
   const groups = new Map<number, Box[]>();
-  boxes.forEach((b, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), b]));
+  boxes.forEach((b, i) => push(groups, find(i), b));
   // A long exponent keeps two letters of a line far apart: what counts is where the whole parts end
   const parts = [...groups.values()].map((group) => {
     const flat = group.filter((b) => !b.centred);
-    const size = Math.max(0, ...(flat.length ? flat : group).map((b) => b.size));
+    const size = Math.max(0, most((flat.length ? flat : group), "size"));
     // A fraction on its own has no baseline, but its line is 0.25 em above the one it stands on
-    return { group, size, loose: flat.length ? 0 : 0.08 * size, y: flat.find((b) => b.size > 0.87 * size)?.y ?? group[0].y - 0.25 * size, x0: Math.min(...group.map((b) => b.x0)), x1: Math.max(...group.map((b) => b.x1)) };
+    return { group, size, loose: flat.length ? 0 : 0.08 * size, y: flat.find((b) => b.size > 0.87 * size)?.y ?? group[0].y - 0.25 * size, x0: least(group, "x0"), x1: most(group, "x1") };
   });
   parts.sort((a, b) => a.x0 - b.x0);
   const out: typeof parts = [];
@@ -291,7 +318,7 @@ function linked(a: Box, b: Box, slack: number): boolean {
 }
 
 /** Words of prose: words that aren't names of functions. */
-const isProse = (e: Elem) => ["word"].includes(sortOf(e)) && !e.base!.math;
+const isProse = (e: Elem) => sortOf(e) === "word" && !e.base!.math;
 
 export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly GivenFormula[] = []): PageFormulas {
   const found: PageFormulas = { formulas: [], unsure: [], owner: new Map() };
@@ -302,18 +329,19 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   const byGiven = new Map<GivenFormula, Glyph[]>();
   const blocks = new Map<number, Glyph[]>();
   const blockOf = joinBlocks(layout, ink);
-  let block = 0;
+  // What is drawn before the first text belongs to the first block
+  let block = layout.blocks.length && blockOf(0);
   for (const glyph of ink.glyphs) {
     if (!glyph.size) continue;
     const exact = marked.get(glyph.mcid);
     if (exact) {
-      byGiven.set(exact, [...(byGiven.get(exact) ?? []), glyph]);
+      push(byGiven, exact, glyph);
       continue;
     }
     const run = glyph.item < 0 ? undefined : runOf(glyph);
     if (run?.isBackground || run?.rotated || run?.vertical) continue;
     block = run ? blockOf(run.blockId) : block;
-    blocks.set(block, [...(blocks.get(block) ?? []), glyph]);
+    push(blocks, block, glyph);
   }
   /** Formulas the PDF itself gave, and those in a line with hardly any words. */
   const exact = new Set<Formula>();
@@ -327,18 +355,16 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   const leftover = new Set<Shape>();
   const explained = new Set<Shape>();
   for (const glyphs of blocks.values()) {
-    const em = Math.max(...glyphs.map((g) => g.size));
-    const [x0, x1] = [Math.min(...glyphs.map((g) => g.x0)) - em, Math.max(...glyphs.map((g) => g.x1)) + em];
-    const [y0, y1] = [Math.min(...glyphs.map((g) => g.bottom)) - em, Math.max(...glyphs.map((g) => g.top)) + em];
-    const shapes = ink.shapes.filter((s) => s.x1 > x0 && s.x0 < x1 && s.y1 > y0 && s.y0 < y1);
+    const em = most(glyphs, "size");
+    const { x0, x1, top, bottom } = spread(glyphs);
+    const shapes = ink.shapes.filter((s) => s.x1 > x0 - em && s.x0 < x1 + em && s.y1 > bottom - em && s.y0 < top + em);
     const reader = new Reader(glyphs, shapes);
     const lines = linesOf(reader.boxes, reader.slack).map((boxes): Line => {
       const elems = reader.row(boxes, false);
       const size = rowSize(elems);
       const math = mathOf(elems, size);
       return {
-        elems, size, math, x0: elems[0].x0, x1: Math.max(...elems.map((e) => e.x1)),
-        top: Math.max(...boxes.map((b) => b.top)), bottom: Math.min(...boxes.map((b) => b.bottom)),
+        elems, size, math, ...spread(boxes), x0: elems[0].x0, x1: most(elems, "x1"),
         y: elems.find((e) => e.base && !e.base.centred)?.base!.y ?? (elems[0].base?.y ?? 0) - 0.25 * size,
         words: elems.filter((e, i) => isProse(e) && !math[i]).length,
         clashes: [],
@@ -353,21 +379,22 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   }
   // Blocks reach into each other a little, and only one of them understands a line
   for (const shape of explained) leftover.delete(shape);
+  const every = all.flat();
   function columnOf(line: Line) {
     let best: Line | null = null;
     let near = Infinity;
-    for (const other of all.flat()) {
+    for (const other of every) {
       if (other === line || other.words < 3 || other.x1 < line.x0 || other.x0 > line.x1) continue;
       const d = Math.abs(other.y - line.y);
       if (d < near) [best, near] = [other, d];
     }
     if (!best) return null;
     const mates = all.find((lines) => lines.includes(best!))!.filter((l) => l.words >= 3);
-    return { x0: Math.min(...mates.map((l) => l.x0)), x1: Math.max(...mates.map((l) => l.x1)) };
+    return { x0: least(mates, "x0"), x1: most(mates, "x1") };
   }
 
   /** Where the lines of the text end, when they end at the same place. */
-  const ends = all.flat().flatMap((l) => (l.words > 3 ? [l.x1] : []));
+  const ends = every.flatMap((l) => (l.words > 3 ? [l.x1] : []));
   const margins = ends.filter((x) => ends.filter((other) => Math.abs(other - x) < 0.6).length > 2);
   for (const lines of all) {
     let stack: Display[] = [];
@@ -390,10 +417,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   function distrust() {
     const placed = (glyphs: Iterable<Placed>, alone: boolean) => {
       const list = [...glyphs];
-      return {
-        alone, size: Math.max(...list.map((g) => g.size ?? 0)), x0: Math.min(...list.map((g) => g.x0)), x1: Math.max(...list.map((g) => g.x1)),
-        top: Math.max(...list.map((g) => g.top)), bottom: Math.min(...list.map((g) => g.bottom)),
-      };
+      return { alone, size: Math.max(...list.map((g) => g.size ?? 0)), ...spread(list) };
     };
     const open = failed.map((f) => placed(f.glyphs, f.alone));
     for (let bad = open.pop(); bad; bad = open.pop()) {
@@ -413,7 +437,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
 
   /** Whether there is clearly more room above and below a line than between lines of text. */
   function setApart(line: Line): boolean {
-    return !all.flat().some((other) => {
+    return !every.some((other) => {
       if (other === line || other.x1 < line.x0 || other.x0 > line.x1 || !other.words) return false;
       const room = other.y > line.y ? other.bottom - line.top : line.bottom - other.top;
       // Around something tall TeX leaves next to nothing, unless it is a display
@@ -424,9 +448,9 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   /** Whether no other text shares the lines of a formula. Word's MathML does not say if it is a display. */
   function standsAlone(glyphs: Glyph[]): boolean {
     const own = new Set(glyphs);
-    const size = Math.max(...glyphs.map((g) => g.size));
+    const size = most(glyphs, "size");
     const main = glyphs.filter((g) => g.size > 0.87 * size);
-    const [x0, x1] = [Math.min(...glyphs.map((g) => g.x0)) - 3 * size, Math.max(...glyphs.map((g) => g.x1)) + 3 * size];
+    const [x0, x1] = [least(glyphs, "x0") - 3 * size, most(glyphs, "x1") + 3 * size];
     return !ink.glyphs.some((g) => !own.has(g) && g.x1 > x0 && g.x0 < x1 && main.some((m) => Math.abs(m.y - g.y) < 0.2 * size));
   }
 
@@ -460,7 +484,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
         elems = elems.slice(0, from);
       }
     }
-    const x1 = Math.max(...elems.map((e) => e.x1));
+    const x1 = most(elems, "x1");
     const gapAt = (i: number) => (i <= 0 || i >= elems.length ? Infinity : (elems[i].x0 - elems[i - 1].x1) / size);
     // Names of functions, words in brackets and words set far apart belong to the formula
     let depth = 0;
@@ -503,7 +527,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     } else {
       const [left, right] = [line.x0 - column.x0, column.x1 - x1];
       // The last line of a paragraph that is set in, such as an item of a list
-      const follows = all.flat().some((o) => o.words > 1 && o.elems.slice(0, 3).some((e) => Math.abs(e.x0 - line.x0) < 0.2 * size) && o.y > line.y && o.y - line.y < 1.6 * size);
+      const follows = every.some((o) => o.words > 1 && o.elems.slice(0, 3).some((e) => Math.abs(e.x0 - line.x0) < 0.2 * size) && o.y > line.y && o.y - line.y < 1.6 * size);
       if (follows && !tag) return null;
       // The words of a line of text can be far apart, but it starts with one, right at the margin
       if (!tag && left < 0.3 * size && isProse(elems[0]) && !line.math[0] && !named) return null;
@@ -573,10 +597,11 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
 
   function inline(line: Line) {
     const { elems, math, size } = line;
+    if (!math.includes(true)) return;
+    const kinds = elems.map((e) => e.base?.kind ?? "ord");
     for (let i = 0; i < elems.length; i++) {
       if (!math[i]) continue;
       let end = i + 1;
-      const kinds = elems.map((e) => e.base?.kind ?? "ord");
       while (end < elems.length && math[end]) {
         const gap = (elems[end].x0 - elems[end - 1].x1) / size;
         const bar = [end - 1, end].some((k) => /^[|∣‖∥]$/u.test(baseChar(elems[k])));
@@ -600,14 +625,14 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       const edge = elems[0] === part[0] || elems.at(-1) === part.at(-1);
       const tex = attempt(() => clear(line, part) ?? check(part) ?? (edge ? null : balanced(part)) ?? write(part), glyphs, line.words < 3);
       if (!tex) continue;
-      const formula = add(tex, false, glyphs, [part], { ...line, x0: part[0].x0, x1: Math.max(...part.map((e) => e.x1)) });
+      const formula = add(tex, false, glyphs, [part], { ...line, x0: part[0].x0, x1: most(part, "x1") });
       if (line.words < 3) bare.add(formula);
     }
   }
 
   /** Refuse a formula that lies on something else. */
   function clear(line: Line, elems: readonly Elem[]): null {
-    const [x0, x1] = [elems[0].x0 - 0.5 * line.size, Math.max(...elems.map((e) => e.x1)) + 0.5 * line.size];
+    const [x0, x1] = [elems[0].x0 - 0.5 * line.size, most(elems, "x1") + 0.5 * line.size];
     if (line.clashes.some(([from, to]) => from < x1 && to > x0)) throw new Unsure("pieces that lie on each other");
     return null;
   }
@@ -629,14 +654,12 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   /** Refuse a formula with something left over inside or around it. */
   function check(elems: readonly Elem[]): null {
     for (const e of elems) if (e.error || lostOf(e).length) throw new Unsure(e.error ?? "left over");
-    const x0 = Math.min(...elems.map((e) => e.x0));
-    const x1 = Math.max(...elems.map((e) => e.x1));
     const boxes = elems.flatMap((e) => (e.base ? [e.base] : []));
-    const top = Math.max(...boxes.map((b) => b.top));
-    const bottom = Math.min(...boxes.map((b) => b.bottom));
+    const { top, bottom } = spread(boxes);
+    const [x0, x1] = [least(elems, "x0"), most(elems, "x1")];
     for (const s of leftover) {
       // A line just as wide as something in the formula can lie further off than the lines of a table
-      const over = s.rule && s.x0 > x0 - 1 && s.x1 < x1 + 1 ? 0.3 * Math.max(...boxes.map((b) => b.size)) : 1;
+      const over = s.rule && s.x0 > x0 - 1 && s.x1 < x1 + 1 ? 0.3 * most(boxes, "size") : 1;
       if (s.x0 < x1 && s.x1 > x0 && s.y0 < top + over && s.y1 > bottom - over) {
         failed.push({ glyphs: [{ x0: s.x0, x1: s.x1, top: s.y1, bottom: s.y0 }], alone: true });
         throw new Unsure("a line or drawing that was not understood");
@@ -647,26 +670,23 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
 
   /** Null when a formula could not be read. What stands alone is remembered, unless it gets another try. */
   function attempt(make: () => string | null, glyphs: Glyph[], alone?: boolean): string | null {
-    try {
-      return make();
-    } catch (error) {
-      if (!(error instanceof Unsure)) throw error;
-      if (alone !== undefined) {
-        found.unsure.push({ reason: error.message, glyphs });
-        failed.push({ glyphs, alone });
-      }
-      return null;
+    let tex: string | null = null;
+    const reason = unclear(() => (tex = make()));
+    if (reason && alone !== undefined) {
+      found.unsure.push({ reason, glyphs });
+      failed.push({ glyphs, alone });
     }
+    return tex;
   }
 
   function add(tex: string, display: boolean, glyphs: Glyph[], rows: Elem[][], line?: { x0: number; x1: number; y: number; size: number }): Formula {
-    const size = line?.size ?? Math.max(...glyphs.map((g) => g.size));
+    const size = line?.size ?? most(glyphs, "size");
     const kinds = rows.length === 1 ? kindsOf(rows[0]) : [];
     const raw = rows.length === 1 ? rows[0].map((e) => e.base?.kind) : [];
     const formula: Formula = {
       tex: tex.trim(), display, glyphs: new Set(glyphs), rows, size,
-      x0: line?.x0 ?? Math.min(...glyphs.map((g) => g.x0)),
-      x1: line?.x1 ?? Math.max(...glyphs.map((g) => g.x1)),
+      x0: line?.x0 ?? least(glyphs, "x0"),
+      x1: line?.x1 ?? most(glyphs, "x1"),
       y: line?.y ?? glyphs[0].y,
       opens: ["rel", "bin"].includes(raw.at(-1) ?? "") || kinds.at(-1) === "punct",
       // A minus that touches its number is a sign, and starts a formula
@@ -682,17 +702,20 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
 function joinBlocks(layout: PageLayout, ink: PageInk): (id: number) => number {
   const parent = layout.blocks.map((_, i) => i);
   const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  const em = new Map<number, number>();
-  for (const run of layout.runs) em.set(run.blockId, Math.max(em.get(run.blockId) ?? 0, run.rect.height * ink.height));
-  const rects = layout.blocks.map(({ rect }) => ({ x0: rect.x * ink.width, x1: (rect.x + rect.width) * ink.width, y0: rect.y * ink.height, y1: (rect.y + rect.height) * ink.height }));
-  for (let a = 0; a < rects.length; a++) {
-    for (let b = a + 1; b < rects.length; b++) {
-      const size = Math.min(em.get(a) ?? 10, em.get(b) ?? 10);
-      const across = Math.max(rects[a].x0, rects[b].x0) - Math.min(rects[a].x1, rects[b].x1);
-      const down = Math.max(rects[a].y0, rects[b].y0) - Math.min(rects[a].y1, rects[b].y1);
-      if (across < 0.8 * size && down < 0.3 * size) parent[find(a)] = find(b);
+  const unite = (a: number, b: number) => (parent[find(a)] = find(b));
+  const em: number[] = [];
+  for (const run of layout.runs) em[run.blockId] = Math.max(em[run.blockId] ?? 0, run.rect.height * ink.height);
+  // From top to bottom, so that each one meets only its neighbours
+  const rects = layout.blocks
+    .map(({ rect }, id) => ({ id, em: em[id] ?? 10, x0: rect.x * ink.width, x1: (rect.x + rect.width) * ink.width, y0: rect.y * ink.height, y1: (rect.y + rect.height) * ink.height }))
+    .sort((a, b) => a.y0 - b.y0);
+  rects.forEach((a, i) => {
+    for (let k = i + 1; k < rects.length && rects[k].y0 - a.y1 < 0.3 * a.em; k++) {
+      const b = rects[k];
+      const size = Math.min(a.em, b.em);
+      if (Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) < 0.8 * size && b.y0 - Math.min(a.y1, b.y1) < 0.3 * size) unite(a.id, b.id);
     }
-  }
+  });
   // Everything between two tall brackets of the same height belongs together, however wide the gaps of a matrix are
   const tall = [
     ...ink.glyphs.filter((g) => /^[()[\]{}|‖⟨⟩⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭⎪]$/u.test(g.char) && (g.centred || g.top - g.bottom > 1.3 * g.size)).map((g) => ({ char: g.char, x0: g.x0, x1: g.x1, top: g.top, bottom: g.bottom, size: g.size })),
@@ -701,13 +724,13 @@ function joinBlocks(layout: PageLayout, ink: PageInk): (id: number) => number {
   const at = layout.runs.filter((run) => run.text.trim()).map(({ blockId, rect: r }) => ({
     blockId, x0: ink.left + r.x * ink.width, x1: ink.left + (r.x + r.width) * ink.width,
     y0: ink.bottom + (1 - r.y - r.height) * ink.height, y1: ink.bottom + (1 - r.y) * ink.height,
-  }));
+  })).sort((a, b) => a.y0 - b.y0);
   tall.forEach((open, i) => {
     if (/^[)\]}⟩⎞⎟⎠⎤⎥⎦⎫⎬⎭]$/u.test(open.char)) return;
     const close = tall.slice(i + 1).find((c) => !/^[([{⟨⎛⎜⎝⎡⎢⎣⎧⎨⎩]$/u.test(c.char) && c.x0 > open.x1 - 0.1 && Math.abs(c.top - open.top) < 0.3 * open.size && Math.abs(c.bottom - open.bottom) < 0.3 * open.size);
     if (!close) return;
     const inside = at.flatMap((p) => (p.x1 > open.x0 && p.x0 < close.x1 && Math.min(p.y1, open.top) - Math.max(p.y0, open.bottom) > 0.6 * (p.y1 - p.y0) ? [p.blockId] : []));
-    for (const k of inside) parent[find(k)] = find(inside[0]);
+    for (const k of inside) unite(k, inside[0]);
   });
   // So does what stands right over and right under the line of a fraction
   for (const s of ink.shapes) {
@@ -715,17 +738,20 @@ function joinBlocks(layout: PageLayout, ink: PageInk): (id: number) => number {
     const near = at.filter((p) => (p.x0 + p.x1) / 2 > s.x0 && (p.x0 + p.x1) / 2 < s.x1 && p.y0 < s.y1 + 0.5 * (p.y1 - p.y0) && p.y1 > s.y0 - 0.5 * (p.y1 - p.y0));
     const [over, under] = [near.filter((p) => p.y0 + p.y1 > 2 * s.y1), near.filter((p) => p.y0 + p.y1 < 2 * s.y0)];
     // A line that long is one of a table, unless something stands right in the middle of it
-    const long = s.x1 - s.x0 > 0.4 * ink.width && ![over, under].some((side) => side.length > 0 && Math.abs(Math.min(...side.map((p) => p.x0)) + Math.max(...side.map((p) => p.x1)) - s.x0 - s.x1) < 2 && Math.max(...side.map((p) => p.x1)) - Math.min(...side.map((p) => p.x0)) < 0.5 * (s.x1 - s.x0));
-    if (over.length && under.length && !long) for (const p of near) parent[find(p.blockId)] = find(near[0].blockId);
+    const long = s.x1 - s.x0 > 0.4 * ink.width && ![over, under].some((side) => side.length > 0 && Math.abs(least(side, "x0") + most(side, "x1") - s.x0 - s.x1) < 2 && most(side, "x1") - least(side, "x0") < 0.5 * (s.x1 - s.x0));
+    if (over.length && under.length && !long) for (const p of near) unite(p.blockId, near[0].blockId);
   }
   // So do small letters that touch a large one
-  for (const p of at) {
-    for (const q of at) {
+  at.forEach((a, i) => {
+    for (let k = i + 1; k < at.length && at[k].y0 < a.y1; k++) {
+      const b = at[k];
+      if (a.blockId === b.blockId) continue;
+      const [p, q] = a.y1 - a.y0 < b.y1 - b.y0 ? [a, b] : [b, a];
       const [small, large] = [p.y1 - p.y0, q.y1 - q.y0];
-      if (p.blockId === q.blockId || small > 0.87 * large || p.x0 - q.x1 > 0.15 * large || p.x0 - q.x1 < -0.1 * large) continue;
-      if (Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0) > 0.3 * small) parent[find(p.blockId)] = find(q.blockId);
+      if (small > 0.87 * large || p.x0 - q.x1 > 0.15 * large || p.x0 - q.x1 < -0.1 * large) continue;
+      if (Math.min(p.y1, q.y1) - b.y0 > 0.3 * small) unite(p.blockId, q.blockId);
     }
-  }
+  });
   // So do an operator, what stands beside it and its limits
   for (const op of ink.glyphs) {
     if (!op.centred || !/^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u.test(op.char)) continue;
@@ -736,21 +762,15 @@ function joinBlocks(layout: PageLayout, ink: PageInk): (id: number) => number {
       return beside || limit ? [p.blockId] : [];
     });
     const home = layout.runs.find((run) => run.itemIndex === op.item)?.blockId;
-    for (const k of home === undefined ? own : [...own, home]) parent[find(k)] = find(own[0] ?? k);
+    for (const k of home === undefined ? own : [...own, home]) unite(k, own[0] ?? k);
   }
   return (id) => (id >= 0 && id < parent.length ? find(id) : id);
 }
 
 function runFinder(layout: PageLayout) {
-  const byItem = new Map<number, number[]>();
-  layout.runs.forEach((run, i) => byItem.set(run.itemIndex, [...(byItem.get(run.itemIndex) ?? []), i]));
-  return (glyph: Glyph) => {
-    for (const i of byItem.get(glyph.item) ?? []) {
-      const run = layout.runs[i];
-      if (glyph.offset >= run.sourceOffset && glyph.offset < run.sourceOffset + run.text.length) return run;
-    }
-    return undefined;
-  };
+  const byItem = new Map<number, PageLayout["runs"]>();
+  for (const run of layout.runs) push(byItem, run.itemIndex, run);
+  return ({ item, offset }: Pick<Glyph, "item" | "offset">) => byItem.get(item)?.find((run) => offset >= run.sourceOffset && offset < run.sourceOffset + run.text.length);
 }
 
 /** The LaTeX of the selected part of a row, when whole symbols and structures were selected. */
@@ -768,7 +788,7 @@ function partOf(elems: readonly Elem[], chosen: (g: Glyph) => boolean): string |
   if (middle.every((s) => s === 1 || s === null)) return write(elems.slice(first, last + 1));
   if (first !== last) return null;
   const e = elems[first];
-  const rows = [...(e.base?.rows ?? []), e.sub, e.sup, ...(e.base && !e.base.tex ? [[{ ...e, sub: [], sup: [] }]] : [])];
+  const rows = [...(e.base?.rows ?? []), e.sub, e.sup, ...(e.base && !e.base.tex && (e.sub.length || e.sup.length) ? [[{ ...e, sub: [], sup: [] }]] : [])];
   const hit = rows.filter((row) => row.some((r) => glyphsOf(r).some(chosen)));
   return hit.length === 1 ? partOf(hit[0], chosen) : null;
 }
@@ -776,130 +796,168 @@ function partOf(elems: readonly Elem[], chosen: (g: Glyph) => boolean): string |
 const HOLD = 0xf0000;
 const HOLD_RE = /[\u{F0000}-\u{FFFFD}]/gu;
 
-/** The selected text of a page with its formulas as LaTeX, or null when it has none. */
-export function copyWithLatex(
-  layout: PageLayout,
-  ink: PageInk,
-  found: PageFormulas,
-  range: { startRun: number; startOffset: number; endRun: number; endOffset: number },
-  options: ExtractTextOptions,
-): string | null {
-  const picked = new Map<number, Array<[number, number]>>();
-  forEachRunSlice(layout, range.startRun, range.startOffset, range.endRun, range.endOffset, (run, from, to) => {
-    const list = picked.get(run.itemIndex) ?? [];
-    list.push([run.sourceOffset + from, run.sourceOffset + to]);
-    picked.set(run.itemIndex, list);
-  });
-  const chosen = (g: Glyph) => g.item >= 0 && !!picked.get(g.item)?.some(([from, to]) => g.offset >= from && g.offset < to);
+export type Copier = (range: PageTextRange, options: ExtractTextOptions) => string | null;
+/** The page that was laid out last for a copy. One is enough: a selection changes on one page at a time. */
+export type LaidOut = { by?: Copier; list: Formula[]; page: PageLayout; texts: Array<{ text: string; at: number }> };
 
-  const wanted = new Map<Formula, string>();
-  for (const formula of found.formulas) {
-    const own = [...formula.glyphs].filter((g) => g.item >= 0);
-    const n = own.filter(chosen).length;
-    if (!n) continue;
-    let tex: string | null = formula.tex;
-    if (n < own.length) {
-      const rows = formula.rows.filter((row) => row.some((e) => glyphsOf(e).some(chosen)));
-      try {
-        tex = rows.length === 1 ? partOf(rows[0], chosen) : null;
-      } catch (error) {
-        if (!(error instanceof Unsure)) throw error;
-        tex = null;
-      }
-    }
-    if (tex) wanted.set(formula, tex);
+/** An element without what only the reader needed to know about its glyphs, which is most of the memory of a page. */
+const slim = (e: Elem): Elem => ({
+  ...e,
+  base: e.base && { ...e.base, glyphs: e.base.glyphs.map(({ item, at }) => ({ item, at }) as Glyph), rows: e.base.rows?.map((row) => row.map(slim)) },
+  sub: e.sub.map(slim),
+  sup: e.sup.map(slim),
+});
+
+/**
+ * Gets a page ready to be copied, and keeps only what that takes. The copier gives the selected text
+ * with its formulas as LaTeX, or null when it has none.
+ */
+export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, last: LaidOut): Copier {
+  const { left, bottom, width, height } = ink;
+  const px = (x: number) => (x - left) / width;
+  // Every character of the page has a number: that of the first one of its run, and its place in the run
+  const starts: number[] = [];
+  let length = 0;
+  for (const run of layout.runs) length = starts.push(length) && length + run.text.length;
+  const runOf = runFinder(layout);
+  const kept = new Map(found.formulas.map((f) => [f, { ...f, glyphs: new Set<Glyph>() }]));
+  /** Symbols whose characters in the PDF say nothing, such as TeX's bullet. */
+  const better = new Map<number, string>();
+  /** Dollars, which would open a formula. */
+  const dollars: number[] = [];
+  /** The glyphs of the runs that formulas stand in. */
+  const cut = new Map<number, Array<{ from: number; to: number; x0: number; x1: number; owner?: Formula }>>();
+  for (const g of found.owner.keys()) {
+    const run = runOf(g);
+    if (run) cut.set(run.runIndex, []);
   }
-  // Symbols whose characters in the PDF say nothing, such as TeX's bullet
-  const better = new Map<number, Map<number, string>>();
+  /** How high the run of a formula is: like the text around it, or like its letters. */
+  const lines = new Map<Formula, { run: number; y: number; height: number }>();
   for (const g of ink.glyphs) {
-    if (g.item < 0 || !g.char || found.owner.has(g) || !chosen(g)) continue;
-    const run = layout.runs[layout.itemToRun.get(g.item) ?? -1];
-    const text = run?.text.slice(g.offset - run.sourceOffset, g.offset - run.sourceOffset + g.length) ?? "";
-    // PDF.js takes the code of a sign without a name for a character
-    const coded = g.font.codes === "OMS" && /^[!-~]$/u.test(text) && !/^[|*]$/u.test(text) && /^[^\p{ASCII}\p{M}]$/u.test(g.char);
-    const char = /^[\p{Cc}\p{Co}]$/u.test(text) || coded ? (g.char === "∙" ? "•" : g.char) : text === "$" && wanted.size ? "\\$" : "";
-    if (char) better.set(g.item, (better.get(g.item) ?? new Map()).set(g.offset, char));
+    const run = runOf(g);
+    if (!run) continue;
+    const { runIndex, rect } = run;
+    const from = g.offset - run.sourceOffset;
+    const owner = kept.get(found.owner.get(g)!);
+    g.at = starts[runIndex] + from;
+    cut.get(runIndex)?.push({ from, to: from + Math.max(1, g.length), x0: g.x0, x1: g.x1, owner });
+    if (owner) {
+      const { size, y } = owner;
+      if (!g.centred && Math.abs(g.size - size) < 0.1 * size && Math.abs(g.y - y) < 0.1 * size && !(lines.get(owner)!?.run > runIndex)) lines.set(owner, { run: runIndex, y: rect.y, height: rect.height });
+    } else if (g.char) {
+      const text = run.text.slice(from, from + g.length);
+      // PDF.js takes the code of a sign without a name for a character
+      const coded = g.font.codes === "OMS" && /^[!-~]$/u.test(text) && !/^[|*]$/u.test(text) && /^[^\p{ASCII}\p{M}]$/u.test(g.char);
+      if (coded || /^[\p{Cc}\p{Co}]$/u.test(text)) better.set(g.at, g.char === "∙" ? "•" : g.char);
+      else if (text === "$") dollars.push(g.at);
+    }
   }
-  if (!wanted.size && !better.size) return null;
-
-  // Lay the page out again with every formula as a single run, so that prose around it reads as usual
-  const cuts = new Map<number, Glyph[]>();
-  for (const formula of wanted.keys()) for (const g of formula.glyphs) if (g.item >= 0) cuts.set(g.item, [...(cuts.get(g.item) ?? []), g]);
-  const px = (x: number) => (x - ink.left) / ink.width;
-  const raw: RawPositionedRun[] = [];
-  const list = [...wanted.keys()];
-  const glyphsAt = new Map<number, Glyph[]>();
-  for (const g of ink.glyphs) if (cuts.has(g.item)) glyphsAt.set(g.item, [...(glyphsAt.get(g.item) ?? []), g]);
-  let height = 0;
-  const rects = new Map<Formula, { y: number; height: number }>();
-
-  for (const run of layout.runs) {
-    const { itemIndex, sourceOffset, text, hasEOL, rect, angle, rtl, hanging, font } = run;
-    const common = { itemIndex, angle, rtl, hanging, font };
-    const taken = (cuts.get(itemIndex) ?? []).filter((g) => g.offset >= sourceOffset && g.offset < sourceOffset + text.length).sort((a, b) => a.offset - b.offset);
-    if (!taken.length) {
-      raw.push({ ...common, sourceOffset, text, hasEOL, rect });
-      continue;
-    }
-    for (const g of taken) {
-      const formula = [...wanted.keys()].find((f) => f.glyphs.has(g))!;
-      if (!g.centred && Math.abs(g.size - formula.size) < 0.1 * formula.size && Math.abs(g.y - formula.y) < 0.1 * formula.size) rects.set(formula, rect);
-    }
-    const spans = glyphsAt.get(itemIndex)!.filter((g) => g.offset >= sourceOffset && g.offset < sourceOffset + text.length);
-    let at = 0;
-    const keep = (to: number) => {
-      const piece = text.slice(at, to);
-      const inside = spans.filter((g) => g.offset - sourceOffset >= at && g.offset - sourceOffset < to);
-      if (piece.trim() && inside.length) {
-        const [x0, x1] = [px(Math.min(...inside.map((g) => g.x0))), px(Math.max(...inside.map((g) => g.x1)))];
-        raw.push({ ...common, sourceOffset: sourceOffset + at, text: piece, hasEOL: hasEOL && to === text.length, rect: { ...rect, x: x0, width: Math.max(1e-4, x1 - x0) } });
-      }
-    };
-    for (const g of taken) {
-      const start = g.offset - sourceOffset;
-      if (start > at) keep(start);
-      at = Math.max(at, start + Math.max(1, g.length));
-    }
-    if (at < text.length) keep(text.length);
-    height = height || rect.height;
-  }
-  list.forEach((formula, i) => {
-    const h = rects.get(formula)?.height ?? formula.size / ink.height;
-    const y = rects.get(formula)?.y ?? 1 - (formula.y + 0.75 * formula.size - ink.bottom) / ink.height;
-    raw.push({ itemIndex: -1 - i, text: String.fromCodePoint(HOLD + i), rect: { x: px(formula.x0), y, width: Math.max(1e-3, (formula.x1 - formula.x0) / ink.width), height: h } });
+  const formulas = [...kept].map(([{ glyphs, rows }, formula]) => {
+    const { x0, x1, y, size } = formula;
+    const line = lines.get(formula) ?? { y: 1 - (y + 0.75 * size - bottom) / height, height: size / height };
+    const rect = { x: px(x0), y: line.y, width: Math.max(1e-3, (x1 - x0) / width), height: line.height };
+    // Only now all glyphs know their place
+    formula.rows = rows.map((row) => row.map(slim));
+    return { formula, rect, own: [...glyphs].flatMap((g) => (g.item >= 0 ? [g.at] : [])) };
   });
 
-  const page = buildPageLayout(layout.page, raw, undefined, { mainRotation: layout.mainRotation, viewportSize: layout.viewportSize });
-  for (const run of page.runs) {
-    if (run.itemIndex < 0) continue;
-    const spans = picked.get(run.itemIndex) ?? [];
-    const swaps = better.get(run.itemIndex);
-    let text = "";
-    for (let k = 0; k < run.text.length; k++) {
-      const offset = run.sourceOffset + k;
-      if (spans.some(([from, to]) => offset >= from && offset < to)) text += swaps?.get(offset) ?? run.text[k];
+  /** The page laid out with these formulas as single runs, so that prose around them reads as usual. */
+  function layOut(wanted: ReadonlyMap<Formula, string>): Omit<LaidOut, "by" | "list"> {
+    const raw: RawPositionedRun[] = [];
+    for (const [i, run] of layout.runs.entries()) {
+      const { itemIndex, sourceOffset, text, hasEOL, rect, angle, rtl, hanging, font } = run;
+      const common = { itemIndex, angle, rtl, hanging, font };
+      const spans = cut.get(i) ?? [];
+      const taken = spans.filter((g) => g.owner && wanted.has(g.owner)).sort((a, b) => a.from - b.from);
+      if (!taken.length) {
+        raw.push({ ...common, sourceOffset, text, hasEOL, rect });
+        continue;
+      }
+      let at = 0;
+      const keep = (to: number) => {
+        const piece = text.slice(at, to);
+        const inside = spans.filter((g) => g.from >= at && g.from < to);
+        if (piece.trim() && inside.length) {
+          const [x0, x1] = [px(least(inside, "x0")), px(most(inside, "x1"))];
+          raw.push({ ...common, sourceOffset: sourceOffset + at, text: piece, hasEOL: hasEOL && to === text.length, rect: { ...rect, x: x0, width: Math.max(1e-4, x1 - x0) } });
+        }
+      };
+      for (const g of taken) {
+        if (g.from > at) keep(g.from);
+        at = Math.max(at, g.to);
+      }
+      if (at < text.length) keep(text.length);
     }
-    run.text = text;
+    let n = 0;
+    for (const { formula, rect } of formulas) if (wanted.has(formula)) raw.push({ itemIndex: -1 - n, text: String.fromCodePoint(HOLD + n++), rect });
+    const page = buildPageLayout(layout.page, raw, undefined, { mainRotation: layout.mainRotation, viewportSize: layout.viewportSize });
+    const runOf = runFinder(layout);
+    const texts = page.runs.map(({ text, itemIndex: item, sourceOffset: offset }) => {
+      const own = runOf({ item, offset });
+      return { text, at: own ? starts[own.runIndex] + offset - own.sourceOffset : -1 };
+    });
+    return { page, texts };
   }
-  const last = page.runs.length - 1;
-  const { text } = extractSliceText(page, 0, 0, last, page.runs[last].text.length, options);
-  return place(text, list, wanted);
+
+  const copy: Copier = ({ startRun, startOffset, endRun, endOffset }, options) => {
+    const picked: Array<[number, number]> = [];
+    forEachRunSlice(layout, startRun, startOffset, endRun, endOffset, ({ runIndex }, start, end) => {
+      const [from, to] = [starts[runIndex] + start, starts[runIndex] + end];
+      const before = picked.at(-1);
+      if (before?.[1] === from) before[1] = to;
+      else picked.push([from, to]);
+    });
+    const holds = (at: number) => picked.some(([from, to]) => at >= from && at < to);
+    const chosen = (g: Glyph) => holds(g.at);
+
+    const wanted = new Map<Formula, string>();
+    for (const { formula, own } of formulas) {
+      const n = own.filter(holds).length;
+      if (!n) continue;
+      let tex: string | null = formula.tex;
+      if (n < own.length) {
+        const rows = formula.rows.filter((row) => row.some((e) => glyphsOf(e).some(chosen)));
+        tex = null;
+        if (rows.length === 1) unclear(() => (tex = partOf(rows[0], chosen)));
+      }
+      if (tex) wanted.set(formula, tex);
+    }
+    const swaps = new Map([...better].filter(([at]) => holds(at)));
+    if (wanted.size) for (const at of dollars) if (holds(at)) swaps.set(at, "\\$");
+    if (!wanted.size && !swaps.size) return null;
+
+    const list = [...wanted.keys()];
+    // While a selection grows over prose, its formulas stay the same
+    if (last.by !== copy || last.list.length !== list.length || last.list.some((f, i) => f !== list[i])) Object.assign(last, { by: copy, list, ...layOut(wanted) });
+    const { page, texts } = last;
+    page.runs.forEach((run, i) => {
+      const { text, at } = texts[i];
+      if (at < 0) return;
+      if (swaps.size) run.text = text.split("").map((ch, k) => (holds(at + k) ? (swaps.get(at + k) ?? ch) : "")).join("");
+      else run.text = picked.map(([from, to]) => text.slice(Math.max(0, from - at), Math.max(0, to - at))).join("");
+    });
+    const end = page.runs.length - 1;
+    return place(extractSliceText(page, 0, 0, end, page.runs[end].text.length, options).text, list, wanted);
+  };
+  return copy;
 }
 
 /** Put the LaTeX where its placeholders are. A formula broken over two lines becomes one again. */
 function place(text: string, list: Formula[], wanted: Map<Formula, string>): string {
   const at = (ch: string) => list[ch.codePointAt(0)! - HOLD];
   const joined = new Map<Formula, string>(wanted);
+  /** The line that a joined formula starts on. */
+  const lines = new Map(list.map((f) => [f, f.y]));
   let out = text;
   for (;;) {
     const pair = [...out.matchAll(/([\u{F0000}-\u{FFFFD}]) (?=([\u{F0000}-\u{FFFFD}]))/gu)].find((m) => {
       const [a, b] = [at(m[1]), at(m[2])];
-      return !a.display && !b.display && (a.opens || b.continues) && b.y < a.y - 0.5 * a.size;
+      return !a.display && !b.display && (a.opens || b.continues) && lines.get(b)! < lines.get(a)! - 0.5 * a.size;
     });
     if (!pair) break;
     const [a, b] = [at(pair[1]), at(pair[2])];
     joined.set(b, join(`${joined.get(a)} `, joined.get(b)!));
-    b.y = Math.max(a.y, b.y);
+    lines.set(b, Math.max(lines.get(a)!, lines.get(b)!));
     out = out.slice(0, pair.index) + out.slice(pair.index + pair[0].length);
   }
   return out

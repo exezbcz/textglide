@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { buildPageLayoutFromTextContent, extractSliceText } from "../packages/core/src/index.ts";
-import { decode, readFont, readInk } from "../packages/core/src/latex/glyphs.ts";
+import { decode, drawingOf, readFont, readInk } from "../packages/core/src/latex/glyphs.ts";
 import { latexCopy } from "../packages/core/src/latex/index.ts";
 
 /** What a glyph is read as: its font, its code in the PDF and what PDF.js takes it for. */
@@ -83,6 +85,24 @@ test("dvips draws lines as an image of a single pixel", async () => {
   assert.ok(Math.abs(shapes[0].y1 - shapes[0].y0 - 0.4) < 1e-6);
 });
 
+test("a drawing that is kept lets go of the page and of PDF.js's own list", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const watched: Record<string, WeakRef<object>> = {};
+  const read = async () => {
+    const from = page([["CMMI10", 0x78, "x"]]);
+    const list = await from.getOperatorList();
+    Object.assign(watched, { page: new WeakRef(from), list: new WeakRef(list) });
+    return drawingOf(Object.assign(from, { getOperatorList: async () => list }));
+  };
+  const drawing = await read();
+  // What a WeakRef was asked for stays until the end of the task
+  await new Promise((done) => setTimeout(done));
+  collect();
+  assert.deepEqual(Object.keys(watched).filter((name) => watched[name].deref()), []);
+  assert.equal(drawing.read().glyphs[0].char, "x");
+});
+
 test("a font without a name", async () => {
   const chars = async (letters: Array<[string, number, string]>) => (await readInk(page(letters))).glyphs.map((g) => (g.unknown ? "?" : `${g.alphabet}:${g.char}`));
   assert.deepEqual(await chars([["CMMI10", 0x78, "x"], ["Type3", 0x31, "1"]]), ["it:x", "bb:1"], "the \\mathbb{1} of bbm is only there as a picture");
@@ -112,8 +132,8 @@ test("a font of TeX's letters that numbers them in its own way", async () => {
   assert.equal((await readInk(page([["CMMI10", 0x0f, "𝜀"]], other))).glyphs[0].char, "ϵ", "a letter of another font, chosen in another way");
 });
 
-/** What is copied from a page with these letters, and with lines given as [x0, x1, y]. The text `apart` gets a block of its own. */
-async function copied(letters: Letter[], lines: Array<[number, number, number]> = [], apart?: string) {
+/** A page with these letters, and with lines given as [x0, x1, y], ready to be copied. The text `apart` gets a block of its own. */
+async function written(letters: Letter[], lines: Array<[number, number, number]> = [], apart?: string, without = 0) {
   const ops = letters.flatMap(([font, code, unicode, x, y, width, size = 10]): Array<[number, unknown[]]> => [
     [37, [font, size]], [42, [[1, 0, 0, 1, x, y]]], [44, [[{ originalCharCode: code, unicode, width: (width * 1000) / size, isSpace: code === 32 }]]],
   ]);
@@ -132,11 +152,15 @@ async function copied(letters: Letter[], lines: Array<[number, number, number]> 
       return { ...layout.blocks[0], id, rect };
     });
   }
-  const range = { startRun: 0, startOffset: 0, endRun: layout.runs.length - 1, endOffset: layout.runs.at(-1)!.text.length };
+  const endRun = layout.runs.length - 1 - without;
+  const range = { startRun: 0, startOffset: 0, endRun, endOffset: layout.runs[endRun].text.length };
   const writer = latexCopy({ getPage: async () => ink });
   await writer.prepare([layout]);
-  return writer.write(layout, range, {}) ?? extractSliceText(layout, 0, 0, range.endRun, range.endOffset).text;
+  return { layout, writer, range, copy: (part = range) => writer.write(layout, part, {}) ?? extractSliceText(layout, part.startRun, part.startOffset, part.endRun, part.endOffset).text };
 }
+
+/** What is copied from such a page. */
+const copied = async (...page: Parameters<typeof written>) => (await written(...page)).copy();
 
 test("a symbol that nobody knows spoils the formula it stands in", async () => {
   const line = (...middle: Letter[]) => copied([...word("space", 50), ["CMMI10", 0x78, "x", 100, 100, 5.7], ...middle, ["CMMI10", 0x79, "y", 125.5, 100, 4.9], ...word("given", 133), ...word("with", 161)]);
@@ -169,6 +193,15 @@ test("small letters belong to the nearest line", async () => {
 test("a line over a letter, right below an index of the line above", async () => {
   const letters = [...word("so", 60, 113.5), italic("x", 76, 113.5, 5.7), digit("3", 81.7, 110.9, 7), ...word("and", 95, 113.5), ...word("the", 60), italic("B", 80, 100, 7.6), italic("k", 87.6, 98.5, 4.3, 7), ...word("are", 96)];
   assert.match(await copied(letters, [[80, 87.6, 108.7]]), /the \$\\overline\{B\}_k\$ are/u);
+});
+
+test("a root sign without a character, drawn before all text", async () => {
+  // PDF.js has no text for it, so only the order of drawing says which block it belongs to
+  const root: Letter = ["CMSY10", 0x70, "", 80, 108.4, 8.3];
+  const letters = [root, italic("x", 88.3, 100, 5.7), ["CMR10", 0x3d, "=", 97, 100, 7.8] as Letter, italic("y", 107.6, 100, 4.9), ...word("holds", 118)];
+  const lines: Array<[number, number, number]> = [[88.3, 94, 108.6]];
+  assert.match(await copied(letters, lines), /\$\\sqrt\{x\} = y\$ holds/u);
+  assert.match(await copied(letters, lines, "="), /\$\\sqrt\{x\} = y\$ holds/u, "in a formula of several blocks");
 });
 
 test("letters of a text font before a tall bracket", async () => {
@@ -253,4 +286,18 @@ test("signs in the text beside formulas", async () => {
   assert.equal(await copied([...word("image", 100), ["CMSY10", 0x21, "!", 128, 100, 10], ...word("text", 141)]), "image → text", "PDF.js takes the code for the character");
   assert.equal(await copied([...word("a", 100), ["CMSY10", 0x6a, "j", 108, 100, 2.8], ...word("b", 114)]), "a ∣ b");
   assert.equal(await copied([...word("a", 100), ["CMSY10", 0x6a, "|", 108, 100, 2.8], ...word("b", 114)]), "a | b", "a sign that has its name stays as it is");
+});
+
+test("a selection that ends inside a number of a formula", async () => {
+  const letters: Letter[] = [...word("given", 70), ...word("that", 98), ...equation(121), ...word("holds", 148), ...word("with", 176), digit("1", 199, 100), digit("2", 204, 100), ["CMR10", 0x3d, "=", 212, 100, 7.8], italic("z", 223, 100, 4.7)];
+  assert.equal(await copied(letters), "given that $x = y$ holds with $12 = z$");
+  assert.equal(await copied(letters, [], undefined, 3), "given that $x = y$ holds with 1", "only the formula that is cut in two copies as characters");
+});
+
+test("a formula broken over two lines copies the same every time", async () => {
+  const equals: Letter = ["CMR10", 0x3d, "=", 176.7, 100, 7.8];
+  const letters: Letter[] = [...word("given", 70), ...word("that", 98), ...word("also", 121), ...equation(150), equals, italic("z", 70, 88, 4.7), ...word("holds", 80, 88), ...word("for", 108, 88), ...word("everything", 126, 88)];
+  const { copy } = await written(letters);
+  assert.equal(copy(), "given that also $x = y = z$ holds for everything");
+  assert.equal(copy(), "given that also $x = y = z$ holds for everything");
 });

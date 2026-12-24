@@ -44,10 +44,14 @@ export type Glyph = {
   item: number;
   offset: number;
   length: number;
+  /** Its place among all characters of the page's runs, -1 when it is in none. */
+  at: number;
   /** A space was drawn right before it. */
   spaced: boolean;
   /** Marked content it belongs to, -1 for none. */
   mcid: number;
+  /** What PDF.js reads it as, which is what its text items are made of. */
+  text: string;
   /** Its font has no name, so the character is only what the PDF says about it. */
   unknown?: boolean;
 };
@@ -275,7 +279,7 @@ function heightOf(char: string, em: number, font: Font): number {
 const BIG = /[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]/u;
 const FENCE = /[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥/\\]/u;
 
-type FontObject = { name?: string; vertical?: boolean; isType3Font?: boolean; fontMatrix?: number[] };
+type FontObject = { name?: string; vertical?: boolean; fontMatrix?: number[] };
 type PdfGlyph = { unicode: string; width: number; originalCharCode?: number; isSpace?: boolean };
 
 /** The letters that TeX's fonts really have. At the code of any other letter stands a symbol. */
@@ -337,6 +341,53 @@ export function decode(g: PdfGlyph, font: Font): { char: string; alphabet: Alpha
   return { char, alphabet };
 }
 
+/** What a glyph prints and where its ink is, in em. */
+type Print = {
+  font: Font;
+  text: string;
+  /** A space, and one that is nothing else. */
+  blank: boolean;
+  empty: boolean;
+  char: string;
+  alphabet: Alphabet;
+  up: number;
+  down: number;
+  centred: boolean;
+  /** What its height or place depends on the printed width for. */
+  sized?: "root" | "tall" | "accent";
+};
+
+function printOf(g: PdfGlyph, font: Font): Print {
+  // A font can keep a letter at the code of the space, and PDF.js calls it one
+  const blank = /^\s*$/u.test(g.unicode);
+  const { char, alphabet, reach } = decode(g, font);
+  let [up, down] = ink(char);
+  let centred = false;
+  let sized: Print["sized"];
+  if (SYMBOL_FONT.test(font.name) && BIG.test(char)) {
+    [up, down, centred] = /[∫∮]/u.test(char) ? [0.92, -0.11, true] : [0.82, -0.18, true];
+  } else if (reach !== undefined) {
+    [up, down] = reach < 0 ? [0.75, -reach] : [0.04, -reach];
+    centred = !/[\u0300-\u036f]/u.test(char);
+  } else if (char === "√" && (font.codes === "OMS" || font.codes === "MATHA")) {
+    [up, down] = [0.04, -0.96];
+  } else if (char === "√" && !font.snapped) {
+    sized = "root";
+  } else if (font.snapped && /[⎧⎫⎨⎬⎩⎭]/u.test(char)) {
+    // The pieces of KaTeX's braces do not all stand on their baseline
+    [up, down, centred] = /[⎧⎫]/u.test(char) ? [0.9, 0, true] : /[⎨⎬]/u.test(char) ? [1.15, -0.65, true] : [0, -0.9, true];
+  } else if (/[⎛⎞⎝⎠⎡⎤⎣⎦⎨⎬]/u.test(char)) {
+    [up, down, centred] = [1.5, 0, true];
+  } else if (/[⎜⎟⎢⎥⎪⎧⎩⎫⎭]/u.test(char)) {
+    [up, down, centred] = [/[⎢⎥]/u.test(char) ? 1 : /[⎜⎟]/u.test(char) ? 0.5 : 0.75, 0, true];
+  } else if (font.math && (BIG.test(char) || FENCE.test(char))) {
+    sized = "tall";
+  } else if (/^\p{M}$/u.test(char) && char !== "\u0338") {
+    sized = "accent";
+  }
+  return { font, text: strip(g.unicode), blank, empty: blank && (!g.originalCharCode || !font.codes), char, alphabet, up, down, centred, sized };
+}
+
 /** TeX's math italics have every letter at a known code. A font that has a 𝑉 or a 𝜃 elsewhere numbers its letters in its own way. */
 function renumbered(g: PdfGlyph | number | null) {
   if (!g || typeof g === "number" || !g.originalCharCode || g.originalCharCode > 0x7f) return false;
@@ -347,16 +398,52 @@ function renumbered(g: PdfGlyph | number | null) {
   return /^\p{Script=Greek}$/u.test(letter) && g.originalCharCode > 0x27;
 }
 
-export async function readInk(page: PdfPageLike): Promise<PageInk> {
-  const { fnArray, argsArray } = await page.getOperatorList();
-  const args = argsArray as any[][];
+/** What a page draws. It takes far less room than its glyphs, which can be read from it at any time. */
+export type Drawing = Pick<PageInk, "named" | "readable"> & { read: () => PageInk };
+
+export async function drawingOf(page: PdfPageLike): Promise<Drawing> {
+  const list = await page.getOperatorList();
+  const fnArray: number[] = [];
+  const args: any[][] = [];
+  const known = new Set<number>(Object.values(OP));
   const fonts = new Map<string, FontObject>();
+  list.fnArray.forEach((fn, i) => {
+    if (!known.has(fn)) return;
+    let a = list.argsArray[i] as any[];
+    if (fn === OP.setFont) fonts.set(a[0], {});
+    // Of a long path only its start matters, and that it is long
+    if (fn === OP.constructPath && a[1]?.[0]?.length > 17) a = [a[0], [a[1][0].slice(0, 17)], a[2]];
+    fnArray.push(fn);
+    args.push(a);
+  });
   await Promise.all(
-    [...new Set(fnArray.flatMap((fn, i) => (fn === OP.setFont ? [args[i][0] as string] : [])))].map(
-      (id) => new Promise<void>((done) => page.commonObjs.get(id, (font) => (fonts.set(id, (font ?? {}) as FontObject), done()))),
+    [...fonts.keys()].map(
+      (id) =>
+        new Promise<void>((done) =>
+          page.commonObjs.get(id, (font) => {
+            const { name, vertical, fontMatrix } = (font ?? {}) as FontObject;
+            fonts.set(id, { name, vertical, fontMatrix });
+            done();
+          }),
+        ),
     ),
   );
+  return kept(fnArray, args, fonts, page.view);
+}
+
+/** Apart from the function above, since a function made in there would keep the page and the whole list of PDF.js in memory. */
+function kept(fnArray: readonly number[], args: readonly any[][], fonts: ReadonlyMap<string, FontObject>, view: readonly number[]): Drawing {
+  const any = (test: (font: FontObject) => unknown) => !fonts.size || [...fonts.values()].some(test);
+  const about = { named: any((font) => font.name), readable: any((font) => font.name !== NAMELESS) };
+  return { ...about, read: () => ({ ...inkOf(fnArray, args, fonts, view), ...about }) };
+}
+
+export const readInk = async (page: PdfPageLike): Promise<PageInk> => (await drawingOf(page)).read();
+
+function inkOf(fnArray: readonly number[], args: readonly any[][], fonts: ReadonlyMap<string, FontObject>, view: readonly number[]) {
   const known = new Map<string, Font>();
+  // A letter is the same object wherever it is printed
+  const prints = new Map<PdfGlyph, Print>();
   const inUse = [""];
   const family = (font: Font) => font.name.replace(/\d+$/u, "");
   const own = new Set<string>();
@@ -504,6 +591,7 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
         const m = times(state.ctm, matrix);
         const upright = Math.abs(m[1]) + Math.abs(m[2]) < 1e-3 * (Math.abs(m[0]) + Math.abs(m[3])) && m[0] > 0 && m[3] * state.size > 0;
         const size = Math.abs(state.size * m[3]);
+        const mcid = marks.filter((id) => id >= 0).at(-1) ?? -1;
         for (const g of a[0] as Array<PdfGlyph | number | null>) {
           if (typeof g === "number") {
             x -= (g * state.size * state.scale) / 1000;
@@ -514,39 +602,22 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
           const from = x;
           x += advance;
           if (hidden) continue;
-          // A font can keep a letter at the code of the space, and PDF.js calls it one
-          if (/^\s*$/u.test(g.unicode)) {
-            spaced = true;
-            if (!g.originalCharCode || !font.codes) continue;
-          }
-          const { char, alphabet, reach } = decode(g, font);
+          let print = prints.get(g);
+          if (print?.font !== font) prints.set(g, (print = printOf(g, font)));
+          if (print.blank) spaced = true;
+          if (print.empty) continue;
+          const { text, char, alphabet, centred, sized } = print;
+          let { up, down } = print;
           let px = m[0] * from + m[4];
           const py = m[3] * (y + state.rise) + m[5];
           let width = m[0] * g.width * em * state.size * state.scale;
-          let [up, down] = ink(char);
-          let centred = false;
-          if (SYMBOL_FONT.test(font.name) && BIG.test(char)) {
-            [up, down] = /[∫∮]/u.test(char) ? [0.92, -0.11] : [0.82, -0.18];
-            centred = true;
-          } else if (reach !== undefined) {
-            [up, down] = reach < 0 ? [0.75, -reach] : [0.04, -reach];
-            centred = !/[\u0300-\u036f]/u.test(char);
-          } else if (char === "√" && (font.codes === "OMS" || font.codes === "MATHA")) {
-            [up, down] = [0.04, -0.96];
-          } else if (char === "√" && !font.snapped) {
+          if (sized === "root") {
             // The smallest one hangs from its line, the taller ones are centred on the axis
             [up, down] = width < 0.9 * size ? [0.04, -0.96] : [0.85, -0.35];
-          } else if (font.snapped && /[⎧⎫⎨⎬⎩⎭]/u.test(char)) {
-            // The pieces of KaTeX's braces do not all stand on their baseline
-            [up, down, centred] = /[⎧⎫]/u.test(char) ? [0.9, 0, true] : /[⎨⎬]/u.test(char) ? [1.15, -0.65, true] : [0, -0.9, true];
-          } else if (/[⎛⎞⎝⎠⎡⎤⎣⎦⎨⎬]/u.test(char)) {
-            [up, down, centred] = [1.5, 0, true];
-          } else if (/[⎜⎟⎢⎥⎪⎧⎩⎫⎭]/u.test(char)) {
-            [up, down, centred] = [/[⎢⎥]/u.test(char) ? 1 : /[⎜⎟]/u.test(char) ? 0.5 : 0.75, 0, true];
-          } else if (font.math && (BIG.test(char) || FENCE.test(char))) {
+          } else if (sized === "tall") {
             const tall = heightOf(char, width / size, font);
             if (tall > 1.05) [up, down] = [0.25 + tall / 2, 0.25 - tall / 2];
-          } else if (/^\p{M}$/u.test(char) && char !== "\u0338" && width < 0.01 * size) {
+          } else if (sized && width < 0.01 * size) {
             // Accents without a width are drawn over the letter on their left
             [px, width] = [px - 0.5 * size, 0.5 * size];
           }
@@ -564,10 +635,11 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
             item: upright ? glyphs.length : -2,
             offset: 0,
             length: 0,
+            at: -1,
             spaced,
-            mcid: marks.filter((id) => id >= 0).at(-1) ?? -1,
+            mcid,
+            text,
           });
-          rawText.set(glyphs[glyphs.length - 1], g.unicode);
           spaced = false;
         }
         break;
@@ -577,10 +649,8 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
   nameless(glyphs);
   rowSizes(glyphs);
   mathItalics(glyphs, shapes);
-  const [left, bottom, right, top] = page.view;
-  const named = !fonts.size || [...fonts.values()].some((font) => font.name);
-  const readable = !fonts.size || [...fonts.values()].some((font) => font.name !== NAMELESS);
-  return { glyphs, shapes, width: right - left, height: top - bottom, left, bottom, named, readable };
+  const [left, bottom, right, top] = view;
+  return { glyphs, shapes, width: right - left, height: top - bottom, left, bottom };
 }
 
 /** What PDF.js calls a font that is only a set of pictures. */
@@ -649,7 +719,7 @@ function mathItalics(glyphs: readonly Glyph[], shapes: readonly Shape[]) {
       // So does cos x dx, where the letters of the name stand in the font of the text
       let name = "";
       for (let i = from - 1; i >= 0 && /^[a-z]$/u.test(glyphs[i].char) && glyphs[i].alphabet === "rm" && (i === from - 1 ? next(i) < 0.35 : !glyphs[i + 1].spaced && Math.abs(next(i)) < 0.13); i--) name = glyphs[i].char + name;
-      if (!sign(before) && !sign(after) && !barred && !FUNCTIONS.includes(name)) return;
+      if (!sign(before) && !sign(after) && !barred && !FUNCTIONS.has(name)) return;
     }
     for (let i = from; i <= to; i++) {
       const { font } = glyphs[i];
@@ -659,15 +729,11 @@ function mathItalics(glyphs: readonly Glyph[], shapes: readonly Shape[]) {
   });
 }
 
-/** What PDF.js reads a glyph as, which is what its text items are made of. */
-const rawText = new WeakMap<Glyph, string>();
-
-const strip = (text: string) => text.normalize("NFKC").replace(/[\s\u00ad\ufe00-\ufe0f]/gu, "");
+const strip = (text: string) => (text > " " && text < "\x7f" && text.length === 1 ? text : text.normalize("NFKC").replace(/[\s\u00ad\ufe00-\ufe0f]/gu, ""));
 
 /** Tie every glyph to its place in the text items. False when the two don't tell the same story. */
 export function alignItems(glyphs: Glyph[], items: readonly PdfTextItemLike[]): boolean {
   let at = 0;
-  const wanted = glyphs.map((g) => strip(rawText.get(g) ?? ""));
   for (const g of glyphs) g.item = -1;
   let missed = 0;
   let done = 0;
@@ -679,19 +745,22 @@ export function alignItems(glyphs: Glyph[], items: readonly PdfTextItemLike[]): 
       offset += ch.length;
       const plain = strip(ch);
       if (!plain) continue;
-      if (done > 0 && wanted[at - 1].startsWith(plain, done)) {
+      if (done > 0 && glyphs[at - 1].text.startsWith(plain, done)) {
         // The next part of a ligature or of a letter with its accent
         done += plain.length;
         glyphs[at - 1].length = offset - glyphs[at - 1].offset;
         continue;
       }
       let k = at;
-      while (k < glyphs.length && k < at + 60 && (!wanted[k] || !(wanted[k].startsWith(plain) || plain.startsWith(wanted[k])))) k++;
-      if (k >= glyphs.length || k >= at + 60) {
+      const end = Math.min(glyphs.length, at + 60);
+      const fits = ({ text }: Glyph) => text && (text.startsWith(plain) || plain.startsWith(text));
+      while (k < end && !fits(glyphs[k])) k++;
+      if (k >= end) {
         if (++missed > 8) return false;
         continue;
       }
-      Object.assign(glyphs[k], { item, offset: from, length: offset - from });
+      const glyph = glyphs[k];
+      [glyph.item, glyph.offset, glyph.length] = [item, from, offset - from];
       done = plain.length;
       at = k + 1;
     }

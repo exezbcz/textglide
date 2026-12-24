@@ -3,7 +3,7 @@
  * rows, accents and scripts. Whatever is not clear is marked as an error instead of being guessed.
  */
 import type { Glyph, Shape } from "./glyphs.ts";
-import { rowSize, symbolOf, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { least, most, rowSize, symbolOf, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 const BIG = /^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u;
 const FENCE = /^[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥]$/u;
@@ -12,18 +12,25 @@ const CLOSING = /^[)\]}⟩⌋⌉|‖∣∥]$/u;
 
 const kindOf = (char: string): Kind => symbolOf(char)?.kind ?? "ord";
 const middle = (b: { x0: number; x1: number }) => (b.x0 + b.x1) / 2;
-const spread = (boxes: readonly Box[]) => ({
-  x0: Math.min(...boxes.map((b) => b.x0)),
-  x1: Math.max(...boxes.map((b) => b.x1)),
-  top: Math.max(...boxes.map((b) => b.top)),
-  bottom: Math.min(...boxes.map((b) => b.bottom)),
-});
+type Area = { x0: number; x1: number; top: number; bottom: number };
+/** The area that all of them take up together. */
+export function spread(boxes: Iterable<Area>): Area {
+  let [x0, x1, top, bottom] = [Infinity, -Infinity, -Infinity, Infinity];
+  for (const b of boxes) {
+    if (b.x0 < x0) x0 = b.x0;
+    if (b.x1 > x1) x1 = b.x1;
+    if (b.top > top) top = b.top;
+    if (b.bottom < bottom) bottom = b.bottom;
+  }
+  return { x0, x1, top, bottom };
+}
 
+const UNKNOWN = "unknown glyph";
 function boxOf(glyph: Glyph): Box {
   const { char, alphabet, x0, x1, y, size, top, bottom, centred, spaced } = glyph;
   return {
     char, alphabet, kind: kindOf(char), x0, x1, y: centred ? (top + bottom) / 2 : y, centred, size, top, bottom,
-    glyphs: [glyph], math: glyph.font.math, spaced, error: char && !glyph.unknown ? undefined : "unknown glyph",
+    glyphs: [glyph], math: glyph.font.math, spaced, error: char && !glyph.unknown ? undefined : UNKNOWN,
   };
 }
 
@@ -46,13 +53,33 @@ const OVERLAID: Record<string, string> = {
   "↪→": "↪", "←↩": "↩", "∣=": "⊨", "|=": "⊨", "∈/": "∉", "/∈": "∉", "∫∫": "∬", "∬∫": "∭", "∼=": "≅", "≃−": "≅", "=\ue020": "≠", "\ue020=": "≠",
 };
 
+/** Letters that can stand in a word. Greek ones are symbols. */
+const wordy = (char: string) => /^[a-zA-Z]+$/.test(char) || (/^\p{L}+$/u.test(char) && !/[Γ-ω]/u.test(char));
+
 /** Letters into words, digits into numbers, and overprinted parts into one symbol. */
 export function atoms(glyphs: readonly Glyph[]): Box[] {
   const out: Box[] = [];
-  for (const glyph of glyphs) {
+  for (const [i, glyph] of glyphs.entries()) {
     if (!glyph.size) continue;
-    const box = boxOf(glyph);
     const last = out.at(-1);
+    const before = last?.glyphs.at(-1);
+    if (last && before!.font === glyph.font && last.alphabet === glyph.alphabet && (!glyph.font.math || /^(rm|bf|sf|tt)$/.test(glyph.alphabet)) && !glyph.spaced) {
+      // Most letters just go on with their word
+      const y = glyph.centred ? (glyph.top + glyph.bottom) / 2 : glyph.y;
+      const gap = (glyph.x0 - last.x1) / glyph.size;
+      if (gap > -0.2 && gap < 0.13 && Math.abs(last.y - y) < 0.02 * glyph.size + 0.02 && Math.abs(last.size - glyph.size) < 0.02 * glyph.size && wordy(glyph.char) && wordy(last.char)) {
+        if (glyph.size > last.size) Object.assign(last, { y, size: glyph.size, centred: glyph.centred });
+        last.x0 = Math.min(last.x0, glyph.x0);
+        last.x1 = Math.max(last.x1, glyph.x1);
+        last.top = Math.max(last.top, glyph.top);
+        last.bottom = Math.min(last.bottom, glyph.bottom);
+        last.char += glyph.char;
+        last.glyphs.push(glyph);
+        if (glyph.unknown) last.error ??= UNKNOWN;
+        continue;
+      }
+    }
+    const box = boxOf(glyph);
     // TeX has no sign for "congruent". It prints a tilde over an equals sign
     if (last?.char === "∼" && box.char === "=" && Math.abs(last.x0 - box.x0) < 0.05 * box.size && last.y - box.y > 0.2 * box.size && last.y - box.y < 0.45 * box.size) {
       out[out.length - 1] = merge([last, box], { char: "≅", kind: "rel", y: box.y + 0.05 * box.size, math: true });
@@ -60,16 +87,8 @@ export function atoms(glyphs: readonly Glyph[]): Box[] {
     }
     if (last && Math.abs(last.y - box.y) < 0.02 * box.size + 0.02 && Math.abs(last.size - box.size) < 0.02 * box.size && !box.spaced) {
       const gap = (box.x0 - last.x1) / box.size;
-      const letters = /^\p{L}+$/u;
-      const wordy = !glyph.font.math || ["rm", "bf", "sf", "tt"].includes(glyph.alphabet);
-      const sameFont = last.glyphs.at(-1)!.font === glyph.font && last.alphabet === box.alphabet;
-      if (sameFont && wordy && letters.test(box.char) && letters.test(last.char) && gap > -0.2 && gap < 0.13 && !/[Γ-ω]/u.test(box.char + last.char)) {
-        const char = last.char + box.char;
-        out[out.length - 1] = merge([last, box], { char, kind: box.alphabet === "rm" ? kindOf(char) : "ord" });
-        continue;
-      }
       if (/^[\d.,]$/u.test(box.char) && /^\d/u.test(last.char) && gap > -0.1 && gap < 0.09) {
-        const next = glyphs[glyphs.indexOf(glyph) + 1];
+        const next = glyphs[i + 1];
         const digitNext = next && /^\d$/u.test(next.char) && Math.abs(next.y - box.y) < 0.02 && next.x0 - box.x1 < 0.09 * box.size && next.size === box.size;
         if ((/\d/u.test(box.char) && last.alphabet === box.alphabet) || (!/\d/u.test(box.char) && digitNext && !/[.,]$/u.test(last.char))) {
           out[out.length - 1] = merge([last, box], { char: last.char + box.char, kind: "ord", alphabet: last.alphabet });
@@ -88,6 +107,7 @@ export function atoms(glyphs: readonly Glyph[]): Box[] {
     }
     out.push(box);
   }
+  for (const box of out) if (box.glyphs.length > 1 && wordy(box.char)) box.kind = box.alphabet === "rm" ? kindOf(box.char) : "ord";
   // Rows and columns of three dots
   for (let i = 0; i + 2 < out.length; i++) {
     const [a, b, c] = out.slice(i, i + 3);
@@ -280,7 +300,7 @@ export class Reader {
     for (const bar of bars) {
       const next = bars.find((b) => b.x0 > bar.x1 && b.char === bar.char && Math.abs(b.y - bar.y) < 0.02 * bar.size);
       const between = next ? this.boxes.filter((b) => b.x0 >= bar.x1 - 0.1 && b.x1 <= next.x0 + 0.1 && Math.abs(b.y - bar.y) < 3 * bar.size) : [];
-      const size = Math.max(0, ...between.map((b) => b.size));
+      const size = Math.max(0, most(between, "size"));
       const rows = between.filter((b) => b.size > 0.87 * size && !b.centred);
       if (next && rows.length > 1 && rows.every((b) => Math.abs(b.y - bar.y) > 0.3 * bar.size)) {
         grow(bar, between);
@@ -316,8 +336,8 @@ export class Reader {
       const wide = mark.x1 - mark.x0;
       const under = this.boxes.filter(
         (b) =>
-          b !== mark && !ACCENTS[b.char] && b.kind !== "punct" && !b.centred && b.size >= mark.size * 0.95 && b.y <= mark.y + 0.05 * mark.size + this.slack &&
-          b.top > mark.bottom - 0.75 * mark.size && b.top < mark.top + 0.4 * mark.size && mark.y - b.y < 1.1 * mark.size,
+          b.top > mark.bottom - 0.75 * mark.size && b.top < mark.top + 0.4 * mark.size && mark.y - b.y < 1.1 * mark.size && b.y <= mark.y + 0.05 * mark.size + this.slack &&
+          b !== mark && b.kind !== "punct" && !b.centred && b.size >= mark.size * 0.95 && !ACCENTS[b.char],
       );
       let bases = under.filter((b) => middle(b) > mark.x0 - 0.05 * mark.size && middle(b) < mark.x1 + 0.05 * mark.size);
       const drawn = !mark.glyphs.length || mark.glyphs[0].font.codes === "OMX" || (/\p{M}/u.test(mark.char) && wide > 0.6 * mark.size);
@@ -351,7 +371,7 @@ export class Reader {
         const name = drawn && /hat|tilde/u.test(ACCENTS[mark.char]) ? `wide${ACCENTS[mark.char]}` : ACCENTS[mark.char];
         const dotless = inner.replace(/^\\imath$/u, "i").replace(/^\\jmath$/u, "j");
         return `\\${name}{${dotless}}`;
-      }, { x0: Math.min(...bases.map((b) => b.x0)), x1: Math.max(...bases.map((b) => b.x1)), y: bases[0].y, size: bases[0].size, kind: "ord", centred: false });
+      }, { x0: least(bases, "x0"), x1: most(bases, "x1"), y: bases[0].y, size: bases[0].size, kind: "ord", centred: false });
     }
   }
 
@@ -359,12 +379,12 @@ export class Reader {
   #arrows() {
     for (const arrow of this.boxes.filter((b) => /^[⟶⟵⟷]$/u.test(b.char) && !b.tex)) {
       const under = this.boxes.filter((b) => b !== arrow && b.y < arrow.y && b.size > 0.95 * arrow.size && middle(b) > arrow.x0 && middle(b) < arrow.x1);
-      const line = Math.max(...under.map((b) => b.y));
+      const line = most(under, "y");
       const bases = under.filter((b) => line - b.y < 0.04 * b.size + this.slack && !b.centred);
       if (!bases.length || bases.some((b) => b.kind === "rel") || Math.abs(middle(spread(bases)) - middle(arrow)) > 0.15 * arrow.size) continue;
       const near = 0.6 * arrow.size;
       if (this.boxes.some((b) => b !== arrow && !/^[⟶⟵⟷]$/u.test(b.char) && Math.abs(b.y - arrow.y) < 0.1 * arrow.size && b.x0 < arrow.x1 + near && b.x1 > arrow.x0 - near)) continue;
-      const above = arrow.y - Math.max(...bases.map((b) => b.top));
+      const above = arrow.y - most(bases, "top");
       if (above < -0.15 * arrow.size || above > 0.3 * arrow.size) continue;
       const name = { "⟶": "right", "⟵": "left", "⟷": "leftright" }[arrow.char];
       this.#build([arrow, ...bases], bases, (inner) => `\\over${name}arrow{${inner}}`, { y: line, size: bases[0].size, kind: "ord", centred: false });
@@ -375,17 +395,12 @@ export class Reader {
   #build(all: readonly Box[], inside: readonly Box[] | readonly Box[][], tex: (...inner: string[]) => string, change: Partial<Box>): Box {
     const groups = (Array.isArray(inside[0]) ? inside : [inside]) as Box[][];
     const box = merge(all, { char: "", kind: "ord", alphabet: "rm", math: true, ...change });
-    try {
-      const failed = all.find((b) => b.error);
-      if (failed) throw new Unsure(failed.error);
+    // It has the error of the first part that has one
+    box.error ??= unclear(() => {
       box.rows = groups.map((g) => this.row(g));
       box.tex = tex(...box.rows.map((r) => write(r, false)));
-      box.error = undefined;
-    } catch (error) {
-      if (!(error instanceof Unsure)) throw error;
-      box.error = error.message;
-      box.tex = "";
-    }
+    });
+    if (box.error) box.tex = "";
     return this.#replace(all, box);
   }
 
@@ -393,9 +408,9 @@ export class Reader {
   #beside(rule: { x0: number; x1: number; y: number }, above: boolean, reach = 1): Box[] {
     const barriers = this.shapes.filter((s) => s.rule && s.x1 > rule.x0 + 0.5 && s.x0 < rule.x1 - 0.5 && Math.abs((s.y0 + s.y1) / 2 - rule.y) > 0.5);
     const inRange = this.boxes.filter((b) => {
+      if (middle(b) < rule.x0 - 0.05 * b.size || middle(b) > rule.x1 + 0.05 * b.size) return false;
       const y = (b.top + b.bottom) / 2;
       if (above ? b.bottom < rule.y - 0.35 * b.size || y < rule.y : b.top > rule.y + 0.35 * b.size || y > rule.y) return false;
-      if (middle(b) < rule.x0 - 0.05 * b.size || middle(b) > rule.x1 + 0.05 * b.size) return false;
       return !barriers.some((s) => {
         const by = (s.y0 + s.y1) / 2;
         return s.x0 < middle(b) && s.x1 > middle(b) && (above ? by > rule.y && by < y : by < rule.y && by > y);
@@ -434,16 +449,17 @@ export class Reader {
     const next = this.shapes.filter((r) => r.rule && Math.abs((r.y0 + r.y1) / 2 - y) < 0.05 + this.slack && (r.x0 >= s.x1 || r.x1 <= s.x0));
     return !this.boxes.some(
       (b) =>
-        !mine.has(b) && !b.centred && !next.some((r) => r.x0 < middle(b) && r.x1 > middle(b)) && boxes.some((m) => !m.centred && m.size > 0.8 * b.size && Math.abs(m.y - b.y) < 0.03 * m.size + 0.05) &&
-        b.x0 < s.x1 + 0.45 * b.size && b.x1 > s.x0 - 0.45 * b.size,
+        b.x0 < s.x1 + 0.45 * b.size && b.x1 > s.x0 - 0.45 * b.size && !b.centred && !mine.has(b) &&
+        boxes.some((m) => !m.centred && m.size > 0.8 * b.size && Math.abs(m.y - b.y) < 0.03 * m.size + 0.05) && !next.some((r) => r.x0 < middle(b) && r.x1 > middle(b)),
     );
   }
 
   /** Lines of one length close below each other: the line of a fraction, and one under its numerator or over its denominator. */
   #twins(shape: Shape, lines: Shape[]) {
     const y = (s: Shape) => (s.y0 + s.y1) / 2;
-    const em = Math.max(0, ...this.boxes.filter((b) => b.x0 < shape.x1 && b.x1 > shape.x0 && Math.abs(b.y - y(shape)) < 1.5 * b.size).map((b) => b.size));
     const same = lines.filter((s) => s.rule && shape.rule && Math.abs(s.x0 - shape.x0) < 0.5 && Math.abs(s.x1 - shape.x1) < 0.5 && y(s) <= y(shape)).sort((a, b) => y(b) - y(a));
+    if (same.length < 2) return;
+    const em = Math.max(0, most(this.boxes.filter((b) => b.x0 < shape.x1 && b.x1 > shape.x0 && Math.abs(b.y - y(shape)) < 1.5 * b.size), "size"));
     // One letter fits between two of them, and no more
     const far = same.findIndex((s, i) => i > 0 && y(same[i - 1]) - y(s) > 1.3 * em);
     const group = far < 0 ? same : same.slice(0, far);
@@ -475,14 +491,14 @@ export class Reader {
       if (sign && !sign.centred && !hangs(sign) && !sign.glyphs[0].font.snapped) Object.assign(sign, { top: y, bottom: 2 * sign.y + 0.5 * sign.size - y });
 
       if (sign || drawnRoot) {
-        const em = Math.max(0, ...this.boxes.filter((b) => !b.centred && middle(b) > shape.x0 && middle(b) < shape.x1 && b.y < y && b.y > shape.y0 - 1).map((b) => b.size));
+        const em = Math.max(0, most(this.boxes.filter((b) => !b.centred && middle(b) > shape.x0 && middle(b) < shape.x1 && b.y < y && b.y > shape.y0 - 1), "size"));
         const from = drawnRoot ? shape.x0 + 0.72 * em : shape.x0;
         const inside = this.#beside({ x0: from, x1: shape.x1, y }, false).filter((b) => b !== sign);
         const depth = drawnRoot ? shape.y0 : sign!.glyphs[0]?.font.snapped ? -Infinity : sign!.bottom;
         // Limits below a sum hang free of the row, but not of the root
         for (const b of this.boxes) if (b !== sign && !inside.includes(b) && b.x0 > from && b.x1 < shape.x1 + 0.5 && b.top < y && b.bottom > depth) inside.push(b);
         if (!inside.length) continue;
-        const size = Math.max(...inside.map((b) => b.size));
+        const size = most(inside, "size");
         const signBox = sign ?? { x0: shape.x0, x1: shape.x0 + 0.8 * size, top: y, bottom: shape.y0 };
         const index = this.boxes.filter(
           (b) => b !== sign && !inside.includes(b) && b.size < 0.8 * size && b.x1 > signBox.x0 + 0.12 * size && b.x1 < signBox.x1 && b.x0 > signBox.x0 - 1.5 * size && b.y > (drawnRoot ? shape.y0 : inside[0].y) && b.y < y - 0.05 * size,
@@ -504,7 +520,7 @@ export class Reader {
       };
       const size = Math.max(0, ...above.map((b) => b.size), ...below.map((b) => b.size));
       const wide = (boxes: Box[]) => boxes.length && spread(boxes).x1 - spread(boxes).x0 > width - 0.45 * size - this.slack;
-      const em = (boxes: Box[]) => Math.max(...boxes.map((b) => b.size));
+      const em = (boxes: Box[]) => most(boxes, "size");
       // Both parts of a fraction have the same size. An index of the line above doesn't fit a letter below
       const alike = above.length > 0 && below.length > 0 && em(above) > 0.8 * em(below) && em(below) > 0.8 * em(above);
       if (alike && this.#alone(above, y) && this.#alone(below, y) && fits(above, size) && fits(below, size) && (wide(above) || wide(below))) {
@@ -522,7 +538,7 @@ export class Reader {
         if ((name === "overline" ? y - s.top : s.bottom - y) > 0.4 * size) continue;
         // The line above a footnote or in a table
         const flat = boxes.filter((b) => b.size > 0.87 * size).sort((a, b) => a.x0 - b.x0);
-        if (boxes.filter((b) => !b.math && /^\p{L}{2,}$/u.test(b.char)).length > 1 || flat.some((b, i) => i && b.x0 - Math.max(...flat.slice(0, i).map((a) => a.x1)) > 1.5 * size)) continue;
+        if (boxes.filter((b) => !b.math && /^\p{L}{2,}$/u.test(b.char)).length > 1 || flat.some((b, i) => i && b.x0 - most(flat.slice(0, i), "x1") > 1.5 * size)) continue;
         const main = this.#baseline(boxes);
         this.#build(boxes, [boxes], (inner) => `\\${name}{${inner}}`, { ...main, size, ...(name === "overline" ? { top: y } : { bottom: y }) });
         done();
@@ -537,19 +553,27 @@ export class Reader {
     return { y: main.y, centred: main.centred };
   }
 
+  /** The boxes that are small beside letters of this size. The signs of a page ask for the same ones again and again. */
+  #small(size: number): Box[] {
+    if (this.#asked.boxes !== this.boxes || this.#asked.size !== size) this.#asked = { boxes: this.boxes, size, small: this.boxes.filter((b) => b.size < 0.85 * size && !BIG.test(b.char)) };
+    return this.#asked.small;
+  }
+  #asked: { boxes?: Box[]; size?: number; small: Box[] } = { small: [] };
+
   /** The small row centred right above or below a box, and a second one behind it. */
   #label(op: { x0: number; x1: number; top: number; bottom: number }, size: number, above: boolean, skip: ReadonlySet<Box>, { reach = 0.42, whole = false } = {}): Box[] {
     const rows: Box[] = [];
     let edge = above ? op.top : op.bottom;
     for (let n = 0; n < 3; n++) {
-      const near = this.boxes.filter((b) => !skip.has(b) && !rows.includes(b) && b.size < 0.85 * size && !BIG.test(b.char));
+      const free = (b: Box) => !skip.has(b) && !rows.includes(b);
       // What keeps its distance is the row: a low letter right below a sign can have a bracket beside it
       const gap = (b: Box) => {
         const row = !rows.length && !b.centred;
         return above ? (row ? Math.min(b.bottom, b.y - 0.25 * b.size) : b.bottom) - edge : edge - (row ? Math.max(b.top, b.y + 0.75 * b.size) : b.top);
       };
-      const seeds = near.filter((b) => gap(b) > -0.25 * size && gap(b) < (rows.length ? 0.42 : reach) * size && b.x1 > op.x0 && b.x0 < op.x1 && !this.#claimed(b, gap(b), op, above));
+      const seeds = this.#small(size).filter((b) => b.x1 > op.x0 && b.x0 < op.x1 && gap(b) > -0.25 * size && gap(b) < (rows.length ? 0.42 : reach) * size && free(b) && !this.#claimed(b, gap(b), op, above));
       if (!seeds.length) break;
+      const near = this.#small(size).filter(free);
       const row = [seeds.reduce((a, b) => (Math.abs(middle(b) - middle(op)) < Math.abs(middle(a) - middle(op)) ? b : a))];
       for (let grown = true; grown; ) {
         grown = false;
@@ -612,7 +636,7 @@ export class Reader {
 
   #labelTex(boxes: Box[]): { rows: Elem[][]; tex: string } {
     if (!boxes.length) return { rows: [], tex: "" };
-    const lines = this.#lines(boxes, Math.max(...boxes.map((b) => b.size)));
+    const lines = this.#lines(boxes, most(boxes, "size"));
     const rows = lines.map((line) => this.row(line));
     const tex = rows.map((r) => write(r, true));
     return { rows, tex: tex.length > 1 ? `\\substack{${tex.join(" \\\\ ")}}` : tex[0] };
@@ -693,7 +717,7 @@ export class Reader {
       const over = brace.char === "⏞";
       const content = this.#beside({ x0: brace.x0, x1: brace.x1, y: over ? brace.bottom : brace.top }, !over).filter((b) => b !== brace);
       if (!content.length) continue;
-      const size = Math.max(...content.map((b) => b.size));
+      const size = most(content, "size");
       const label = this.#label(brace, size, over, new Set([brace, ...content]), { reach: 0.8 });
       const main = this.#baseline(content);
       this.shapes = this.shapes.filter((s) => !(s.rule && s.x0 > brace.x0 - 1 && s.x1 < brace.x1 + 1 && s.y0 > brace.bottom - 0.4 * size && s.y1 < brace.top + 0.4 * size));
@@ -873,7 +897,7 @@ export class Reader {
     const sorted = this.brackets(boxes).sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
     if (!sorted.length) return [];
     const flat = sorted.filter((b) => !b.centred);
-    let size = Math.max(0, ...flat.map((b) => b.size)) || sorted[0].size;
+    let size = Math.max(0, most(flat, "size")) || sorted[0].size;
     // Only scripts beside a bracket or fraction: then that is the row
     const tall = sorted.filter((b) => b.centred);
     if (tall.length && tall[0] === sorted[0] && flat.length && !flat.some((b) => b.size > 0.87 * size && tall.some((c) => Math.abs(this.#stand(c, size) - b.y) < 0.16 * size + this.slack))) {
@@ -901,12 +925,10 @@ export class Reader {
       if (!small.length) return;
       let owner = elems.at(-1);
       if (!owner) elems.push((owner = { base: null, sub: [], sup: [], x0: small[0].x0, x1: small[0].x0 }));
-      try {
-        this.#scripts(owner, small, y!, size);
-      } catch (error) {
-        if (!(error instanceof Unsure)) throw error;
-        if (strict) throw error;
-        owner.error = error.message;
+      const reason = unclear(() => this.#scripts(owner, small, y!, size));
+      if (reason) {
+        if (strict) throw new Unsure(reason);
+        owner.error = reason;
         this.lost.push(...small);
         lostOf(owner).push(...small);
       }
@@ -936,7 +958,7 @@ export class Reader {
   #scripts(owner: Elem, small: Box[], y: number, size: number) {
     const base = owner.base;
     const start = owner.x1;
-    const reach = Math.max(...small.map((b) => (b.centred ? 0 : b.size))) || Math.max(...small.map((b) => b.size));
+    const reach = Math.max(...small.map((b) => (b.centred ? 0 : b.size))) || most(small, "size");
     const up: Box[] = [];
     const down: Box[] = [];
     const height = (b: Box, s: number) => this.#stand(b, s);
@@ -951,7 +973,7 @@ export class Reader {
       const fits = [up, down].filter((side) => {
         const p = side.filter((q) => q.x0 < b.x0 && q.size > b.size * 1.1 || (q.x0 < b.x0 && q.centred)).at(-1);
         if (!p) return false;
-        const last = Math.max(...side.map((q) => q.x1));
+        const last = most(side, "x1");
         const d = (b.y - height(p, p.size)) / p.size;
         const tall = p.centred || !!p.tex;
         return d < (tall ? 1.6 : 0.8) && d > (tall ? -1.2 : -0.5) && b.x0 - last < 0.4 * p.size;
@@ -966,7 +988,7 @@ export class Reader {
           const p = side.filter((q) => q.x0 < b.x0).at(-1)!;
           const d = (b.y - p.y) / p.size;
           // Scripts go up by about 0.36 em and down by 0.15 to 0.25 em
-          return Math.min(Math.abs(d - 0.38), Math.abs(d + 0.2)) + Math.max(0, b.x0 - Math.max(...side.map((q) => q.x1))) / p.size;
+          return Math.min(Math.abs(d - 0.38), Math.abs(d + 0.2)) + Math.max(0, b.x0 - most(side, "x1")) / p.size;
         });
         if (Math.abs(near[0] - near[1]) < 0.08) throw new Unsure("script of which letter");
         fits.sort((s, t) => near[fits.indexOf(s)] - near[fits.indexOf(t)]);
@@ -976,7 +998,7 @@ export class Reader {
     const bar = base && !base.tex && /^[∫∮∬∭]$/u.test(base.char);
     for (const side of [up, down]) {
       if (!side.length) continue;
-      const first = Math.min(...side.map((b) => b.x0));
+      const first = least(side, "x0");
       if (base && first - start > (bar ? 0.75 : 0.42) * size) throw new Unsure("script far from its letter");
       if (base && start - first > (bar ? 0.9 : 0.6) * size) throw new Unsure("script under its letter");
     }
