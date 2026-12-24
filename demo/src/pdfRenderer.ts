@@ -94,6 +94,7 @@ export function renderPdfPageToDom(options: {
 
     if (options.official) {
       const { TextLayerBuilder } = await loadViewerComponents();
+      if (cancelled) throw new Error("cancelled");
       const builder = new TextLayerBuilder({ pdfPage: page });
       layer = builder;
       // The viewer passes null here too, but the published types omit it

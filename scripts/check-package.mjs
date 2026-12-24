@@ -1,6 +1,7 @@
 /**
  * Checks the built package the way somebody gets it: every file it points to is in it, both entries
- * load in Node without a browser, and their types are found by all three ways TypeScript looks for them.
+ * load in Node without a browser, their types are found by all three ways TypeScript looks for them,
+ * and the examples in the README compile against the types of PDF.js.
  *
  *   npm run build:core && npm run check:package
  */
@@ -39,15 +40,32 @@ declare const viewer: Parameters<typeof attachTextglide>[0];
 attachTextglide(viewer, { textWriter: latexCopy({ getPage: async (page: number) => page }) });
 `,
   );
-  for (const [resolution, module] of [["node10", "es2022"], ["node16", "node16"], ["bundler", "es2022"]]) {
-    const options = ["--noEmit", "--strict", "--target", "es2022", "--lib", "es2023,dom,dom.iterable", "--module", module, "--moduleResolution", resolution];
+  const compile = (file, resolution, module, ...more) => {
+    const options = ["--noEmit", "--strict", "--target", "es2022", "--lib", "es2024,dom,dom.iterable", "--module", module, "--moduleResolution", resolution, ...more];
     try {
-      execFileSync(process.execPath, [path.join(ROOT, "node_modules/typescript/bin/tsc"), ...options, path.join(dir, "use.ts")], { cwd: dir, encoding: "utf8" });
+      execFileSync(process.execPath, [path.join(ROOT, "node_modules/typescript/bin/tsc"), ...options, path.join(dir, file)], { cwd: dir, encoding: "utf8" });
     } catch (error) {
-      assert.fail(`types with moduleResolution ${resolution}:\n${error.stdout}`);
+      assert.fail(`${file} with moduleResolution ${resolution}:\n${error.stdout}`);
     }
+  };
+  for (const [resolution, module] of [["node10", "es2022"], ["node16", "node16"], ["bundler", "es2022"]]) compile("use.ts", resolution, module);
+
+  // What the examples take from the page around them
+  const around = `import * as pdfjsLib from "pdfjs-dist";
+import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+type TextContent = Awaited<ReturnType<pdfjsLib.PDFPageProxy["getTextContent"]>>;
+declare const pdfViewer: PDFViewer, viewer: PDFViewer, pdf: pdfjsLib.PDFDocumentProxy, url: string, pageNumber: number, textContent: TextContent;
+declare const scroller: HTMLElement, pageElement: HTMLElement, textLayer: HTMLElement, overlayHost: HTMLElement, textDivs: HTMLElement[], canvas: HTMLCanvasElement;
+`;
+  fs.symlinkSync(path.join(ROOT, "node_modules/pdfjs-dist"), path.join(dir, "node_modules/pdfjs-dist"), "junction");
+  const examples = [...fs.readFileSync(path.join(ROOT, "README.md"), "utf8").matchAll(/^```[jt]s\n(.*?)^```/gmsu)].map(([, code]) => code);
+  assert.ok(examples.length >= 3, "the README has lost its examples");
+  for (const [i, code] of examples.entries()) {
+    const known = code.includes("import { attachTextglide") || !code.includes("attachTextglide(") ? "" : 'import { attachTextglide } from "textglide";\n';
+    fs.writeFileSync(path.join(dir, `readme-${i + 1}.ts`), around + known + code);
+    compile(`readme-${i + 1}.ts`, "bundler", "es2022", "--skipLibCheck");
   }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
-console.log(`textglide ${pkg.version}: ${inside.size} files, both entries load, types are found`);
+console.log(`textglide ${pkg.version}: ${inside.size} files, both entries load, types are found, the README's examples compile`);

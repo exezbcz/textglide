@@ -23,6 +23,8 @@ export type PixelRect = {
 
 /** Minimal item shape compatible with pdfjs-dist TextContent items. */
 export type PdfTextItemLike = {
+  /** Set on the marked content items between the texts, which have no `str`. */
+  type?: string;
   str?: string;
   hasEOL?: boolean;
   /** Key into `textContent.styles`. */
