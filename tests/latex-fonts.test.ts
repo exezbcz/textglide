@@ -98,6 +98,20 @@ const word = (text: string, x: number, y = 100) => [...text].map((ch, i): Letter
 const italic = (ch: string, x: number, y: number, width: number, size = 10): Letter => ["CMMI10", ch.charCodeAt(0), ch, x, y, width, size];
 const digit = (ch: string, x: number, y: number, size = 10): Letter => ["CMR10", ch.charCodeAt(0), ch, x, y, 0.5 * size, size];
 
+test("a font of TeX's letters that numbers them in its own way", async () => {
+  // Newer versions of newtx do. The names in the PDF are right, and one that TeX's table contradicts is enough to see it
+  const chars = async (letters: Array<[string, number, string]>) => (await readInk(page(letters) as never)).glyphs.map((g) => `${g.alphabet}:${g.char}`);
+  assert.deepEqual(await chars([["NewTXMI", 0x3c, "ℓ"], ["NewTXMI", 0x2b, "𝑉"], ["NewTXMI", 0x5c, "𝜃"], ["NewTXMI", 0x7a, "<"]]), ["it:ℓ", "it:V", "it:θ", "rm:<"]);
+  assert.deepEqual(await chars([["NewTXMI7", 0x3c, "ℓ"], ["NewTXMI", 0x2b, "𝑉"]]), ["it:ℓ", "it:V"], "its other sizes do the same");
+  assert.deepEqual(await chars([["NewTXMI", 0x5c, "𝜃"], ["NewTXMI", 0x7a, "<"]]), ["it:θ", "rm:<"], "a page with nothing but Greek letters in it");
+  assert.deepEqual(await chars([["NewTXMI", 0x3c, "ℓ"]]), ["it:ℓ"]);
+  assert.deepEqual(await chars([["CMMI10", 0x0f, "𝜀"], ["CMMI10", 0x3a, ":"], ["CMMI10", 0x60, "ℓ"]]), ["it:ϵ", "rm:.", "it:ℓ"], "a name for the wrong epsilon is no reason to doubt the numbers");
+  assert.equal((await chars([["CMMI10", 0x01, "𝛥"], ["CMMI10", 0x0f, "𝜀"]]))[1], "it:ϵ", "nor is a slanted capital, which has a place of its own");
+  assert.deepEqual(await chars([["NewTXMI", 0x3a, ":"], ["NewTXMI", 0x56, "𝑉"], ["NewTXMI", 0x12, "𝜃"]]), ["rm:.", "it:V", "it:θ"], "the old numbers");
+  const other: Array<[number, unknown[]]> = [[31, []], [9, [[["Font", ["Other", 10]]]]], [44, [[{ originalCharCode: 0x2b, unicode: "𝑉", width: 500 }]]], [32, []]];
+  assert.equal((await readInk(page([["CMMI10", 0x0f, "𝜀"]], other))).glyphs[0].char, "ϵ", "a letter of another font, chosen in another way");
+});
+
 /** What is copied from a page with these letters, and with lines given as [x0, x1, y]. The text `apart` gets a block of its own. */
 async function copied(letters: Letter[], lines: Array<[number, number, number]> = [], apart?: string) {
   const ops = letters.flatMap(([font, code, unicode, x, y, width, size = 10]): Array<[number, unknown[]]> => [
@@ -184,4 +198,59 @@ test("one digit over a very long line", async () => {
   const text = await copied([italic("F", 80, 147.3, 6.4), ["CMR10", 0x3d, "=", 92, 147.3, 7.8], ...row(154.7), ...row(139.8), digit("1", 305.3, 126.1), ...row(111.2)], [[112, 503.7, 150.3], [112, 503.7, 122.8]], "1");
   assert.doesNotMatch(text, /overline/u);
   assert.match(text, /\\frac\{1\}/u);
+});
+
+test("an arrow over letters is not left behind", async () => {
+  const arrow = (x: number, y: number): Letter[] => [["CMSY10", 0, "−", x, y, 7.75], ["CMSY10", 0x21, "→", x, y, 9.96]];
+  const equals = (x: number, y = 100): Letter => ["CMR10", 0x3d, "=", x, y, 7.8];
+  const rest = (x: number): Letter[] => [["CMR10", 0x28, "(", x, 100, 3.9], italic("t", x + 3.9, 100, 3.6), ["CMR10", 0x29, ")", x + 7.5, 100, 3.9]];
+  assert.match(await copied([...arrow(245.6, 106.9), italic("f", 247.5, 100, 4.9), ...rest(255.6), equals(270), italic("g", 281, 100, 5)]), /\\overrightarrow\{f\}\(t\) = g/u);
+  assert.match(await copied([...arrow(245.6, 106.9), italic("A", 243, 100, 7.5), italic("B", 250.5, 100, 7.6), equals(262), italic("g", 273, 100, 5)]), /\\overrightarrow\{AB\} = g/u);
+  const apart = await copied([italic("a", 235, 114, 5), ...arrow(245.6, 114), italic("b", 260, 114, 4.3), italic("f", 247.5, 100, 4.9), ...rest(255.6), equals(270), italic("g", 281, 100, 5)]);
+  assert.doesNotMatch(apart, /overrightarrow/u, "an arrow between two letters, on the line above");
+  const tight = await copied([italic("x", 236, 109.6, 5.7), ...arrow(245.6, 109.6), italic("y", 259, 109.6, 5), italic("f", 248, 100, 4.9), equals(270), italic("g", 281, 100, 5)]);
+  assert.doesNotMatch(tight, /overrightarrow/u, "even when the lines are as close as in a substack");
+  const back: Letter[] = [["CMSY10", 0x20, "←", 245.6, 100, 9.96], ["CMSY10", 0, "−", 249.6, 100, 7.75]];
+  const stacked = await copied([italic("A", 232, 100, 7.5), ...arrow(246.6, 105.5), ...back, italic("B", 262, 100, 7.6)]);
+  assert.doesNotMatch(stacked, /overrightarrow/u, "an arrow over another arrow");
+});
+
+test("functions that LaTeX has no command for", async () => {
+  const name = (text: string, x: number): Letter[] => [...text].map((ch, i): Letter => ["CMR10", ch.charCodeAt(0), ch, x + 4.5 * i, 100, 4.5]);
+  const text = await copied([...name("sech", 100), digit("2", 118.2, 103.6, 7), ["CMMI10", 0x1a, "ρ", 122.5, 100, 5.2], ["CMR10", 0x3d, "=", 130.5, 100, 7.8], ["CMMI10", 0x11, "η", 141, 100, 5]]);
+  assert.match(text, /^\$+\\operatorname\{sech\}\^2 ?\\rho = \\eta\$+$/u);
+});
+
+/** x = y at this place. */
+const equation = (x: number, y = 100): Letter[] => [italic("x", x, y, 5.7), ["CMR10", 0x3d, "=", x + 8.5, y, 7.8], italic("y", x + 19, y, 4.9)];
+
+test("the bullet of a list is not a part of the formula after it", async () => {
+  const bullet: Letter = ["CMSY10", 0x0f, "•", 100, 100, 5];
+  assert.equal(await copied([bullet, ...equation(110)]), "• $x = y$");
+  assert.match(await copied([bullet, ...equation(110), ...word("holds", 140)]), /^• \$x = y\$ holds$/u);
+});
+
+test("a number at the left of a display, close to it", async () => {
+  const number = [..."(1.2)"].map((ch, i): Letter => ["CMR10", ch.charCodeAt(0), ch, 100 + 4.5 * i, 100, 4.5]);
+  const lines = [130, 117, 83, 70].flatMap((y) => word("wordswordswordswordswordswords", 100, y));
+  assert.match(await copied([...lines, ...number, ...equation(126.5)]), /\$\$x = y \\tag\{1\.2\}\$\$/u);
+  const text = (y: number) => word("wordswordswordswordswordswords", 100, y);
+  const inProse = await copied([...text(126), ...text(113), ...number, ...word("if", 122.5), ...equation(136), ["CMMI10", 0x3b, ",", 160, 100, 2.8], ...equation(167), ["CMMI10", 0x3b, ",", 191, 100, 2.8], ...equation(198), ...text(87), ...text(74)]);
+  assert.match(inProse, /\(1\.2\) if \$x = y/u, "a line of the text that begins with a reference");
+  assert.doesNotMatch(inProse, /tag/u);
+  const short = await copied([...text(126), ...text(113), ...number, ...equation(126.5), ...text(87), ...text(74)]);
+  assert.doesNotMatch(short, /tag/u, "and one with nothing but a formula after it, no further apart than the lines of the text");
+});
+
+test("a line with a bracket that never closes", async () => {
+  const text = await copied([["CMR10", 0x28, "(", 100, 100, 3.9], digit("2", 104, 100), ["CMMI10", 0x19, "π", 109, 100, 5.7]]);
+  assert.match(text, /\(\s?\$?2/u);
+});
+
+test("signs in the text beside formulas", async () => {
+  assert.equal(await copied([...word("costs", 100), ["NimbusRomNo9L-Regu", 0x24, "$", 128, 100, 5], ...word("5", 133), ...word("if", 141), ...equation(155)]), "costs \\$5 if $x = y$", "a dollar would open a formula");
+  assert.equal(await copied([...word("costs", 100), ["NimbusRomNo9L-Regu", 0x24, "$", 128, 100, 5], ...word("5", 133)]), "costs $5", "but nothing changes without formulas");
+  assert.equal(await copied([...word("image", 100), ["CMSY10", 0x21, "!", 128, 100, 10], ...word("text", 141)]), "image → text", "PDF.js takes the code for the character");
+  assert.equal(await copied([...word("a", 100), ["CMSY10", 0x6a, "j", 108, 100, 2.8], ...word("b", 114)]), "a ∣ b");
+  assert.equal(await copied([...word("a", 100), ["CMSY10", 0x6a, "|", 108, 100, 2.8], ...word("b", 114)]), "a | b", "a sign that has its name stays as it is");
 });

@@ -57,14 +57,17 @@ export function symbolOf(char: string): Symbol | undefined {
     plain("inner", "⋯…⋱", ["\\cdots", "\\dots", "\\ddots"]);
     table.set("⋮", { name: "\\vdots", kind: "ord" });
     table.set("∣", { name: "|", kind: "ord" });
-    for (const name of FUNCTIONS) table.set(name, { name: `\\${name}`, kind: "op" });
+    for (const name of FUNCTIONS) table.set(name, { name: commandOf(name), kind: "op" });
   }
   return table.get(char);
 }
 
+/** Functions without a command of their own in LaTeX. Only names that are no words of a language. */
+const UNNAMED = "arccosh arccot arccsc arcosh arcoth arcsec arcsinh arctanh arsinh artanh csch erf erfc sech sgn".split(" ");
 export const FUNCTIONS = (
   "arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim ln log max min Pr sec sin sinh sup tan tanh"
-).split(" ");
+).split(" ").concat(UNNAMED);
+export const commandOf = (name: string) => (UNNAMED.includes(name) ? `\\operatorname{${name}}` : `\\${name}`);
 
 const STYLE: Record<Alphabet, string> = {
   it: "", rm: "\\mathrm", bf: "\\mathbf", bi: "\\boldsymbol", bb: "\\mathbb", cal: "\\mathcal", scr: "\\mathscr", frak: "\\mathfrak", sf: "\\mathsf", tt: "\\mathtt",

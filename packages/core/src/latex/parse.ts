@@ -146,6 +146,7 @@ export class Reader {
     this.#overprinted();
     this.#tips();
     this.#accents();
+    this.#arrows();
     this.#limits();
     this.#rules();
     this.#bars();
@@ -351,6 +352,22 @@ export class Reader {
         const dotless = inner.replace(/^\\imath$/u, "i").replace(/^\\jmath$/u, "j");
         return `\\${name}{${dotless}}`;
       }, { x0: Math.min(...bases.map((b) => b.x0)), x1: Math.max(...bases.map((b) => b.x1)), y: bases[0].y, size: bases[0].size, kind: "ord", centred: false });
+    }
+  }
+
+  /** An arrow right on top of the letters below it, and with nothing beside it, is drawn over them. */
+  #arrows() {
+    for (const arrow of this.boxes.filter((b) => /^[⟶⟵⟷]$/u.test(b.char) && !b.tex)) {
+      const under = this.boxes.filter((b) => b !== arrow && b.y < arrow.y && b.size > 0.95 * arrow.size && middle(b) > arrow.x0 && middle(b) < arrow.x1);
+      const line = Math.max(...under.map((b) => b.y));
+      const bases = under.filter((b) => line - b.y < 0.04 * b.size + this.slack && !b.centred);
+      if (!bases.length || bases.some((b) => b.kind === "rel") || Math.abs(middle(spread(bases)) - middle(arrow)) > 0.15 * arrow.size) continue;
+      const near = 0.6 * arrow.size;
+      if (this.boxes.some((b) => b !== arrow && !/^[⟶⟵⟷]$/u.test(b.char) && Math.abs(b.y - arrow.y) < 0.1 * arrow.size && b.x0 < arrow.x1 + near && b.x1 > arrow.x0 - near)) continue;
+      const above = arrow.y - Math.max(...bases.map((b) => b.top));
+      if (above < -0.15 * arrow.size || above > 0.3 * arrow.size) continue;
+      const name = { "⟶": "right", "⟵": "left", "⟷": "leftright" }[arrow.char];
+      this.#build([arrow, ...bases], bases, (inner) => `\\over${name}arrow{${inner}}`, { y: line, size: bases[0].size, kind: "ord", centred: false });
     }
   }
 

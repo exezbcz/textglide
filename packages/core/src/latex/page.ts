@@ -57,11 +57,16 @@ function sortOf(e: Elem): Sort {
   return "other";
 }
 
+/** The bullet of a list, with room between it and the text. */
+const isItem = (elems: readonly Elem[], size: number) =>
+  elems.length > 1 && /^[•∙■▪]$/u.test(baseChar(elems[0])) && !hasScripts(elems[0]) && elems[1].x0 - elems[0].x1 > 0.25 * size && !/^(rel|bin)$/u.test(elems[1].base?.kind ?? "");
+
 /** Mark which elements of a line of text belong to formulas. Some may be known already. */
 function mathOf(elems: readonly Elem[], size: number, known: readonly number[] = []): boolean[] {
   const sorts = elems.map(sortOf);
   const kinds = elems.map((e) => (e.base?.kind ?? "ord") as Kind);
   const gap = (i: number) => (i <= 0 || i >= elems.length ? Infinity : (elems[i].x0 - elems[i - 1].x1) / size);
+  if (isItem(elems, size)) sorts[0] = "word";
   // The upright d of a differential touches the letter after it
   sorts.forEach((sort, i) => {
     if (sort === "word" && baseChar(elems[i]).length === 1 && elems[i].base!.alphabet === "rm" && /^(math|letter)$/u.test(sorts[i + 1]) && gap(i + 1) < 0.06 && (gap(i) > 0.06 || sorts[i - 1] === "open")) sorts[i] = "letter";
@@ -429,6 +434,7 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
   function displayOf(line: Line, column: { x0: number; x1: number } | null, numbered?: { tag: string; glyphs: Glyph[] }): Display | null {
     let { elems } = line;
     const { size } = line;
+    if (isItem(elems, size)) return null;
     const kinds = kindsOf(elems);
     let tag = numbered?.tag ?? "";
     const last = elems.length - 1;
@@ -436,7 +442,9 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     if (baseChar(elems[0]) === "(") {
       const to = elems.findIndex((e) => baseChar(e) === ")");
       const inner = elems.slice(1, to).map(baseChar).join("");
-      if (to > 0 && to < last && /^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && !hasScripts(elems[to]) && elems[to + 1].x0 - elems[to].x1 > 1.5 * size && (!column || Math.abs(line.x0 - column.x0) < 0.3 * size)) {
+      // Close to the formula, it could also be a line of the text that begins with a reference
+      const room = to > 0 && to < last ? elems[to + 1].x0 - elems[to].x1 : 0;
+      if (room && /^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && !hasScripts(elems[to]) && (room > 1.5 * size || (room > 0.25 * size && inner.includes(".") && !elems.slice(to + 1).some(isProse) && setApart(line))) && (!column || Math.abs(line.x0 - column.x0) < 0.3 * size)) {
         tag = inner;
         elems = elems.slice(to + 1);
         return displayOf({ ...line, elems, math: line.math.slice(to + 1), x0: elems[0].x0 }, column, { tag, glyphs: line.elems.flatMap(glyphsOf) });
@@ -807,7 +815,10 @@ export function copyWithLatex(
     if (g.item < 0 || !g.char || found.owner.has(g) || !chosen(g)) continue;
     const run = layout.runs[layout.itemToRun.get(g.item) ?? -1];
     const text = run?.text.slice(g.offset - run.sourceOffset, g.offset - run.sourceOffset + g.length) ?? "";
-    if (/^[\p{Cc}\p{Co}]$/u.test(text)) better.set(g.item, (better.get(g.item) ?? new Map()).set(g.offset, g.char === "∙" ? "•" : g.char));
+    // PDF.js takes the code of a sign without a name for a character
+    const coded = g.font.codes === "OMS" && /^[!-~]$/u.test(text) && !/^[|*]$/u.test(text) && /^[^\p{ASCII}\p{M}]$/u.test(g.char);
+    const char = /^[\p{Cc}\p{Co}]$/u.test(text) || coded ? (g.char === "∙" ? "•" : g.char) : text === "$" && wanted.size ? "\\$" : "";
+    if (char) better.set(g.item, (better.get(g.item) ?? new Map()).set(g.offset, char));
   }
   if (!wanted.size && !better.size) return null;
 

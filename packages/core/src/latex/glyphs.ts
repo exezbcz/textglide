@@ -337,6 +337,16 @@ export function decode(g: PdfGlyph, font: Font): { char: string; alphabet: Alpha
   return { char, alphabet };
 }
 
+/** TeX's math italics have every letter at a known code. A font that has a 𝑉 or a 𝜃 elsewhere numbers its letters in its own way. */
+function renumbered(g: PdfGlyph | number | null) {
+  if (!g || typeof g === "number" || !g.originalCharCode || g.originalCharCode > 0x7f) return false;
+  if (g.unicode === "ℓ") return OML[g.originalCharCode] !== "ℓ";
+  const letter = (/^[^\u0000-\uffff]$/u.test(g.unicode) && unstyle(g.unicode)?.[0]) || "";
+  if (/^[A-Za-z]$/u.test(letter)) return letter.charCodeAt(0) !== g.originalCharCode;
+  // The Greek ones come first. Names mix up the two forms of ε and φ, so which of them it is says nothing
+  return /^\p{Script=Greek}$/u.test(letter) && g.originalCharCode > 0x27;
+}
+
 export async function readInk(page: PdfPageLike): Promise<PageInk> {
   const { fnArray, argsArray } = await page.getOperatorList();
   const args = argsArray as any[][];
@@ -347,6 +357,22 @@ export async function readInk(page: PdfPageLike): Promise<PageInk> {
     ),
   );
   const known = new Map<string, Font>();
+  const inUse = [""];
+  const family = (font: Font) => font.name.replace(/\d+$/u, "");
+  const own = new Set<string>();
+  fnArray.forEach((fn, i) => {
+    if (fn === OP.save || fn === OP.formBegin || fn === OP.groupBegin) inUse.push(inUse.at(-1)!);
+    else if (fn === OP.restore || fn === OP.formEnd || fn === OP.groupEnd) inUse.length = Math.max(1, inUse.length - 1);
+    else if (fn === OP.setFont) inUse[inUse.length - 1] = args[i][0];
+    else if (fn === OP.setGState) for (const [key, value] of args[i][0] ?? []) key === "Font" && (inUse[inUse.length - 1] = value[0]);
+    else if (fn === OP.showText) {
+      const id = inUse.at(-1)!;
+      if (!known.has(id)) known.set(id, readFont(fonts.get(id)?.name ?? ""));
+      const font = known.get(id)!;
+      if (font.codes === "OML" && !font.snapped && args[i][0].some(renumbered)) own.add(family(font));
+    }
+  });
+  for (const font of known.values()) if (own.has(family(font))) font.codes = undefined;
 
   type State = { ctm: Matrix; clip: number[]; font: string; size: number; charSpace: number; wordSpace: number; scale: number; rise: number; leading: number };
   let state: State = { ctm: [1, 0, 0, 1, 0, 0], clip: [-Infinity, -Infinity, Infinity, Infinity], font: "", size: 0, charSpace: 0, wordSpace: 0, scale: 1, rise: 0, leading: 0 };

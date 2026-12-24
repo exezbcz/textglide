@@ -1,7 +1,7 @@
 /** Formulas that a tagged PDF spells out itself, as MathML. Nothing has to be guessed there. */
 import { unstyle, type Alphabet } from "./glyphs.ts";
 import { ACCENTS } from "./parse.ts";
-import { character, FUNCTIONS, join, sub, sup, symbolOf, Unsure, type Kind } from "./write.ts";
+import { character, commandOf, FUNCTIONS, join, sub, sup, symbolOf, Unsure, type Kind } from "./write.ts";
 
 /** A formula the PDF spells out: its LaTeX and the marked content it covers. */
 export type GivenFormula = { tex: string; display: boolean | undefined; marks: ReadonlySet<number> };
@@ -83,7 +83,7 @@ function pieces(node: Node): Piece[] {
       const variant = VARIANTS[node.attrs.mathvariant] ?? (node.tag === "mi" && single ? "it" : "rm");
       if (/^[a-zA-Z]{2,}(?:\s[a-zA-Z]{2,})*$/u.test(text) && variant === "rm") {
         const name = text.replace(/\s/gu, "\\,");
-        return FUNCTIONS.includes(text) ? one(`\\${text}`, "op", text) : one(`\\mathrm{${name}}`, "ord", name);
+        return FUNCTIONS.includes(text) ? one(commandOf(text), "op", text) : one(`\\mathrm{${name}}`, "ord", name);
       }
       const kind = single ? (symbolOf(text)?.kind ?? "ord") : "ord";
       if (node.tag === "mo" && single && "|∣‖∥".includes(text) && node.attrs.stretchy !== "true" && node.attrs.fence !== "true" && (node.attrs.lspace || text === "∣")) return one(text === "∥" ? "\\parallel" : "\\mid", "rel", text);
