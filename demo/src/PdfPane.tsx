@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { CheckCircle, XCircle } from "@phosphor-icons/react";
-import { createPdfSelection, type PdfSelectionController } from "textglide";
+import { createPdfSelection, type DocumentSelection, type PdfSelectionController } from "textglide";
 import { latexCopy } from "textglide/latex";
 import { renderPdfPageToDom, type LoadedPdf } from "./pdfRenderer";
 import { cn, Panel, Shell } from "./ui/tuffui";
@@ -62,6 +62,7 @@ export function PdfPane({
   scrollerRef,
   onScroll,
   onPageReady,
+  onSelection,
   className,
 }: {
   side: Side;
@@ -69,6 +70,8 @@ export function PdfPane({
   scrollerRef: RefObject<HTMLDivElement | null>;
   onScroll: (el: HTMLDivElement) => void;
   onPageReady: OnPageReady;
+  /** Must stay the same function, since a new one starts the selection over. */
+  onSelection?: (selection: DocumentSelection | null) => void;
   className?: string;
 }) {
   const [controller, setController] = useState<PdfSelectionController | null>(null);
@@ -96,6 +99,7 @@ export function PdfPane({
     if (side !== "textglide") return;
     const next = createPdfSelection({
       scroller: scrollerRef.current!,
+      onChange: onSelection,
       textWriter: latexCopy({ getPage: (n) => document.current?.getPage(n) }),
     });
     setController(next);
@@ -103,7 +107,7 @@ export function PdfPane({
       next.destroy();
       setController(null);
     };
-  }, [side, scrollerRef]);
+  }, [side, scrollerRef, onSelection]);
 
   useEffect(() => controller?.reset(), [pdf, controller]);
 
