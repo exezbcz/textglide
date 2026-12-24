@@ -139,6 +139,7 @@ export function expand(text, { packages = "" } = {}) {
         break;
       }
       case "\\def": case "\\gdef": case "\\edef": case "\\xdef": {
+        skipSpace();
         const name = input.pop();
         let count = 0;
         while (input.length && input.at(-1) !== "{") if (input.pop() === "#") count++;
@@ -146,6 +147,7 @@ export function expand(text, { packages = "" } = {}) {
         break;
       }
       case "\\let": {
+        skipSpace();
         const name = input.pop();
         skipSpace();
         if (input.at(-1) === "=") input.pop();
@@ -261,6 +263,10 @@ export function expand(text, { packages = "" } = {}) {
         }
         break;
       }
+      case "\\@setsize": case "\\@setfontsize":
+        // The first argument is the name of the size, often the very command that is being defined
+        for (let i = t === "\\@setsize" ? 4 : 3; i > 0; i--) argument();
+        break;
       case "\\tikz": case "\\hypersetup": case "\\pgfplotsset": case "\\tikzset": case "\\label":
         option();
         argument();

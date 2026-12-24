@@ -56,3 +56,12 @@ test("commands that mean something else with the package physics", () => {
   assert.deepEqual(math(`${physics}${String.raw`$\braket{a}{b} \braket{c} \exp{(x)} \exp x$`}`), [String.raw`$\langle a|b\rangle \langle c|c\rangle \exp\{(x)\} \exp x$`]);
   assert.deepEqual(math(String.raw`$\braket{a|b} \exp{(x)}$`), [String.raw`$\braket{a|b} \exp{(x)}$`]);
 });
+
+test("a font size set by its own name ends", () => {
+  assert.deepEqual(math(String.raw`\def\LARGE{\@setsize\LARGE{17pt}\xivpt\@xivpt}\LARGE $x$`), ["$x$"]);
+  assert.deepEqual(math(String.raw`\renewcommand{\normalsize}{\@setfontsize\normalsize\@xpt\@xipt \abovedisplayskip 7pt}\normalsize $y$`), ["$y$"]);
+});
+
+test("a space may stand before the name that is defined", () => {
+  assert.deepEqual(math(String.raw`\newcommand{\I}{_i}\def \I {\mathcal{I}}\let \J \I $\I + \J$`), [String.raw`$\mathcal{I} + \mathcal{I}$`]);
+});

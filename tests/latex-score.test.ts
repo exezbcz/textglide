@@ -186,3 +186,24 @@ test("a formula in a bold heading is bold without its source saying so", () => {
   assert.deepEqual([correct, style, wrong], [0, 1, 0]);
   assert.equal(scoreDocument("The case $x_1 = y$", "The case $\\boldsymbol{x}_1 = y$").wrong, 1, "only a part of it is bold");
 });
+
+test("a power after an index that is a function name is not lost", () => {
+  same("{C_{\\max}}^*", "C_{\\max}^*");
+  differ("C_{\\max}^*", "C_{\\max}");
+});
+
+test("the columns after an open brace are only space", () => {
+  same("\\left\\{\\begin{aligned} &a = b, \\quad t > 0, \\\\ &c = d, \\end{aligned}\\right.", "\\begin{cases} a = b, & t > 0, \\\\ c = d, & \\end{cases}");
+  differ("\\begin{cases} a & b \\\\ c & d \\end{cases}", "\\begin{cases} a & c \\\\ b & d \\end{cases}");
+  differ("\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}", "\\begin{pmatrix} ab \\\\ cd \\end{pmatrix}");
+});
+
+test("\\mathbf leaves small Greek letters as they are", () => {
+  same("\\mathbf{\\theta_0}", "\\theta_{\\mathbf{0}}");
+  differ("\\boldsymbol{\\theta}", "\\theta");
+});
+
+test("a lone dollar spoils only its own paragraph", () => {
+  const { correct, wrong } = scoreDocument("Text $a$ and $b$.\n\nMore $c$ and $d$.", "a figure $ here\n\nText $a$ and $b$.\n\nMore $c$ and $d$.");
+  assert.deepEqual([correct, wrong], [4, 0]);
+});

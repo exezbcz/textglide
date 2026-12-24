@@ -63,6 +63,8 @@ const square = (list) => {
     else tokens.push(t);
   }
   return tokens.map((t, i) => {
+    // Whether the condition of a case has a column of its own can't be seen
+    if (tokens[i - 1] === "{" && tokens[i + 1] !== "}" && t.startsWith("table(")) return t.replaceAll(" & ", " ");
     const rows = tokens[i - 1] === "[" && tokens[i + 1] === "]" ? /^table\((.*)\)$/su.exec(t)?.[1].split(" // ") : undefined;
     return rows?.length === 2 && !rows.some((row) => row.includes(" & ")) ? `atop(${rows.join(", ")})` : t;
   });
@@ -73,7 +75,8 @@ function characters(text, variant) {
   return [...text.normalize("NFC").replace(/≔/gu, ":=").replace(/≕/gu, "=:")]
     .filter((ch) => !/[\s\u2061-\u2064\u200b\ufe00-\ufe0f]/u.test(ch))
     .map((ch) => SAME[ch] ?? ch)
-    .map((ch) => (/\p{L}/u.test(ch) ? `${variant}:${ch}` : /[bt]/u.test(variant[0]) && /\d/u.test(ch) ? `${variant}:${ch}` : ch));
+    // \mathbf has no small Greek letters, so TeX prints the usual ones
+    .map((ch) => (/\p{L}/u.test(ch) ? `${variant === "bf" && /[α-ωϵϑϰϕϱϖ]/u.test(ch) ? "it" : variant}:${ch}` : /[bt]/u.test(variant[0]) && /\d/u.test(ch) ? `${variant}:${ch}` : ch));
 }
 
 /** Attach scripts to the last symbol of the base, which is what they print next to. */
@@ -102,8 +105,8 @@ const isLimitBase = (tokens) => {
 
 function keys(node) {
   if (typeof node === "string") return characters(node, "rm");
-  // KaTeX leaves the invisible sign of a function name among the parts of an accent
-  const kids = node.children.filter((k) => (typeof k === "string" ? k.trim() : !(/^m(over|under)$/u.test(node.tag) && node.children.length > 2 && textOf(k) === "\u2061")));
+  // KaTeX leaves the invisible sign of a function name among the parts of an accent or an index
+  const kids = node.children.filter((k) => (typeof k === "string" ? k.trim() : !(/^m(?:over|under|sub|sup)$|^m(?:underover|subsup)$/u.test(node.tag) && node.children.length > (/^m(?:underover|subsup)$/u.test(node.tag) ? 3 : 2) && textOf(k) === "\u2061")));
   const all = () => kids.flatMap(keys);
   const { mathvariant, linethickness } = node.attrs;
   switch (node.tag) {

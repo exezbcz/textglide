@@ -24,7 +24,7 @@ export const printed = (tex, setup) =>
 /** Display environments whose numbers and alignment marks don't change what the formula says. */
 const ENVIRONMENTS = "equation|align|gather|multline|eqnarray|displaymath";
 const MATH_RE = new RegExp(
-  String.raw`\$\$([\s\S]+?)\$\$|(?<!\\)\\\[([\s\S]+?)\\\]|\\begin\{((?:${ENVIRONMENTS})\*?)\}([\s\S]+?)\\end\{\3\}|(?<!\\)\$((?:\\[\s\S]|[^$\\])+?)\$|\\\(([\s\S]+?)\\\)`,
+  String.raw`\$\$([\s\S]+?)\$\$|(?<!\\)\\\[([\s\S]+?)\\\]|\\begin\{((?:${ENVIRONMENTS})\*?)\}([\s\S]+?)\\end\{\3\}|(?<!\\)\$((?:\\[\s\S]|(?!\n\s*\n)[^$\\])+?)\$|\\\(([\s\S]+?)\\\)`,
   "gu",
 );
 
