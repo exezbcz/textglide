@@ -152,7 +152,140 @@ function findHorizontalCut(runs: readonly InternalRun[], medianEm: number): numb
   return bestCut;
 }
 
-function findColumnCut(runs: readonly InternalRun[], medianEm: number): number | null {
+/** A column gutter too narrow for the gap limits below, and the stretch of the page it runs down. */
+type Gutter = { x: number; minWidth: number; top: number; bottom: number };
+
+/** The narrow gutter that runs through the blank from `left` to `right`, in text that fills `box`. */
+function gutterAt(gutters: readonly Gutter[], left: number, right: number, box: NormalizedRect): Gutter | undefined {
+  return gutters.find((g) => left < g.x && right > g.x && box.y < g.bottom && rectBottom(box) > g.top);
+}
+
+/** The text from `row[from]` outwards up to the first blank of `limit`, and where the rest begins. */
+function textBeside(row: readonly InternalRun[], from: number, step: 1 | -1, limit: number) {
+  let left = row[from].rect.x;
+  let right = rectRight(row[from].rect);
+  let chars = 0;
+  let text = "";
+  let next = from;
+  for (; next >= 0 && next < row.length; next += step) {
+    const { rect } = row[next];
+    if (Math.max(rect.x - right, left - rectRight(rect)) >= limit) break;
+    left = Math.min(left, rect.x);
+    right = Math.max(right, rectRight(rect));
+    chars += row[next].text.length;
+    text += ` ${row[next].text}`;
+  }
+  return { x: left, width: right - left, chars, text, next };
+}
+
+/** How a trailing comment starts in a code listing. The next column of a page never does, row after row. */
+const COMMENT_RE = /^\s*(#|\/\/|\/\*|;|%|--|▷|⊳)/u;
+
+/**
+ * Find gutters about one em wide, such as LaTeX's default 10pt \columnsep. One blank that narrow can be
+ * a loose word space, so it takes several rows: long text on both sides of the same x, with the
+ * right-hand text starting at one edge. Cells of a table and labels of a list are too short for that.
+ * `em` is the text size as a share of the page width, `medianEm` as a share of its height.
+ */
+function findNarrowGutters(runs: readonly InternalRun[], medianEm: number, em: number): Gutter[] {
+  const minWidth = em * 0.5;
+  // A gutter from about this width up gets through the limits below without help.
+  const wide = Math.max(medianEm * 1.4, 0.016) * 1.25;
+
+  type Side = ReturnType<typeof textBeside>;
+  /** A blank in a line: the text on both sides of it, and whatever else the line holds. */
+  type Split = { from: number; to: number; left: Side; right: Side; others: Side[]; text: string; box: NormalizedRect };
+  const splits: Split[] = [];
+  const lines = buildProvisionalLines(runs, medianEm);
+  for (const line of lines) {
+    const row = [...line.runs].sort((a, b) => a.rect.x - b.rect.x);
+    let from = rectRight(row[0].rect);
+    for (let i = 1; i < row.length; i++) {
+      const to = row[i].rect.x;
+      if (to - from >= minWidth) {
+        // The text beside a blank ends at the next one nearly as wide, as between the cells of a table.
+        // A ragged line leaves a blank much wider than a gutter, so the limit stays under an em. That
+        // takes some room: boxes measured from a text layer are a little taller than the font size.
+        const limit = Math.min((to - from) * 0.9, em * 0.75);
+        const left = textBeside(row, i - 1, -1, limit);
+        const right = textBeside(row, i, 1, limit);
+        const others: Side[] = [];
+        // Only asked of rows with long text on both sides.
+        if (Math.min(left.chars, right.chars) >= 20) {
+          for (let j = left.next; j >= 0; j = others[others.length - 1].next) others.push(textBeside(row, j, -1, limit));
+          for (let j = right.next; j < row.length; j = others[others.length - 1].next) others.push(textBeside(row, j, 1, limit));
+        }
+        splits.push({ from, to, left, right, others, text: row[i].text, box: line.box });
+      }
+      from = Math.max(from, rectRight(row[i].rect));
+    }
+  }
+  // Most pages have no such rows and stop here.
+  if (splits.filter((r) => Math.min(r.left.chars, r.right.chars) >= 20).length < 5) return [];
+  splits.sort((a, b) => a.to - b.to);
+
+  const gutters: Gutter[] = [];
+  for (let start = 0, end = 0; start < splits.length; start = end) {
+    while (end < splits.length && splits[end].to - splits[start].to <= em * 0.3) end++;
+    // The left edge of a column: where the text after several blanks starts.
+    if (end - start < 5) continue;
+    const edge = splits[(start + end) >> 1].to;
+    const probe = edge - minWidth / 2;
+    if (gutters.some((g) => Math.abs(g.x - probe) < em)) continue;
+
+    const rows = splits.filter((r) => r.from < probe && r.to > probe);
+    const widest = (side: "left" | "right") =>
+      rows.map((r) => r[side].width).sort((a, b) => a - b)[Math.floor((rows.length - 1) * 0.9)];
+    const left = widest("left");
+    const right = widest("right");
+    // Columns of text are wide, and about as wide as each other.
+    if (Math.min(left, right) < Math.max(0.15, Math.max(left, right) * 0.6)) continue;
+    // Rows with a long line on both sides, the right one at the edge or a paragraph indent from it.
+    const full = rows.filter(
+      (r) =>
+        r.to - edge <= em * 2.5 &&
+        Math.min(r.left.chars, r.right.chars) >= 20 &&
+        r.left.width >= left * 0.75 &&
+        r.right.width >= right * 0.75,
+    );
+    if (full.length < 5 || full.filter((r) => COMMENT_RE.test(r.text)).length * 2 >= full.length) continue;
+    // Row labels lined up in a column of their own, where no long line ever starts, make this a table.
+    const others = full.flatMap((r) => r.others);
+    const column = Math.max(left, right);
+    const starts = others.filter((o) => o.chars >= 20 && o.width <= column * 1.25).map((o) => o.x);
+    const labels = others.filter(
+      (o) => o.chars < 20 && /\p{L}{3}/u.test(o.text) && !starts.some((x) => Math.abs(x - o.x) < em * 0.5),
+    );
+    if (labels.some((o) => labels.filter((p) => Math.abs(p.x - o.x) < em * 0.5).length > full.length * 0.2)) continue;
+    // Justified columns have many long lines ending at their right edge, and few beyond it.
+    // Ragged ones are measured from the longest line, and need long lines to be common.
+    const ends = full.map((r) => r.from).sort((a, b) => a - b);
+    let last = ends.length - 1;
+    while (last >= 4 && ends[last] - ends[last - 4] > em * 0.15) last--;
+    const flush = ends.filter((x) => x <= ends[last] && ends[last] - x <= em * 0.15).length;
+    const justified = flush >= Math.max(5, ends.length * 0.4) && ends.length - 1 - last <= ends.length * 0.25;
+    const corridor = edge - ends[justified ? last : ends.length - 1];
+    if (corridor >= wide || (!justified && full.length < rows.length * 0.4)) continue;
+
+    const x = edge - Math.min(Math.max(corridor, minWidth), em) / 2;
+    // A loose word space is narrower than the gutter it happens to line up with.
+    const width = Math.max(minWidth, Math.min(corridor, em) * 0.7);
+    const body = rows.filter((r) => r.to - r.from >= width && (r.to - edge <= em * 0.3 || full.includes(r)));
+    const top = Math.min(...body.map((r) => r.box.y));
+    const bottom = Math.max(...body.map((r) => rectBottom(r.box)));
+    // Lines of this stretch that run across it. A few are headings or overlong lines. With many, this is
+    // no gutter, or cutting there would chop the columns up, so the page is left as it was.
+    const parted = new Set(rows.map((r) => r.box));
+    const across = lines.filter(
+      ({ box }) => !parted.has(box) && box.x < x && rectRight(box) > x && box.y >= top && rectBottom(box) <= bottom,
+    );
+    if (across.length > full.length * 0.25) continue;
+    gutters.push({ x, minWidth: width, top, bottom });
+  }
+  return gutters;
+}
+
+function findColumnCut(runs: readonly InternalRun[], medianEm: number, gutters: readonly Gutter[]): number | null {
   if (runs.length < 6) return null;
   const bounds = unionRects(runs.map((r) => r.rect));
   if (bounds.height < medianEm * 3.8 || bounds.width < 0.42) return null;
@@ -177,9 +310,19 @@ function findColumnCut(runs: readonly InternalRun[], medianEm: number): number |
     const gutterLeft = merged[i][1];
     const gutterRight = merged[i + 1][0];
     const gap = gutterRight - gutterLeft;
-    if (gap < minGutter) continue;
-
     const cutX = (gutterLeft + gutterRight) / 2;
+    // At a narrow gutter, what counts is that no line holds together across the blank. The blank itself
+    // runs from the furthest reach on one side to the furthest on the other, narrower than in any line.
+    if (
+      gap < minGutter &&
+      !(
+        gutterAt(gutters, gutterLeft, gutterRight, bounds) &&
+        buildProvisionalLines(runs, medianEm).every((l) => !lineSpansAcross(l.runs, cutX, medianEm, gutters))
+      )
+    ) {
+      continue;
+    }
+
     const leftRuns = runs.filter((r) => rectRight(r.rect) <= cutX);
     const rightRuns = runs.filter((r) => r.rect.x >= cutX);
     if (leftRuns.length < 3 || rightRuns.length < 3) continue;
@@ -246,15 +389,22 @@ function buildProvisionalLines(runs: readonly InternalRun[], medianEm: number): 
  * Check if a provisional line continuously spans across `cutX` (either via a single wide run
  * OR via multiple small fragments with inter-word gaps smaller than a column gutter).
  */
-function lineSpansAcross(lineRuns: readonly InternalRun[], cutX: number, medianEm: number): boolean {
+function lineSpansAcross(
+  lineRuns: readonly InternalRun[],
+  cutX: number,
+  medianEm: number,
+  gutters: readonly Gutter[],
+): boolean {
   const sortedX = [...lineRuns].sort((a, b) => a.rect.x - b.rect.x);
+  const box = unionRects(sortedX.map((r) => r.rect));
   const maxIntraLineGap = Math.max(medianEm * 1.4, 0.016);
   let curLeft = sortedX[0].rect.x;
   let curRight = rectRight(sortedX[0].rect);
 
   for (let i = 1; i < sortedX.length; i++) {
     const r = sortedX[i].rect;
-    if (r.x - curRight <= maxIntraLineGap) {
+    const gutter = gutterAt(gutters, curRight, r.x, box);
+    if (r.x - curRight <= maxIntraLineGap && !(gutter && r.x - curRight >= gutter.minWidth)) {
       curRight = Math.max(curRight, rectRight(r));
     } else {
       if (curLeft < cutX && curRight > cutX) return true;
@@ -269,18 +419,18 @@ function lineSpansAcross(lineRuns: readonly InternalRun[], cutX: number, medianE
  * Recursive XY-Cut with provisional-line spanning-band discovery.
  * Emits blocks in exact visual reading order (never re-sorted afterward).
  */
-function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): InternalRun[][] {
+function xyCutPartition(runs: InternalRun[], medianEm: number, gutters: readonly Gutter[], depth = 0): InternalRun[][] {
   if (runs.length <= 1 || depth > 8) return runs.length ? [runs] : [];
 
   // 1. Direct column cut when columns run cleanly across the entire region
-  const directColCut = findColumnCut(runs, medianEm);
+  const directColCut = findColumnCut(runs, medianEm, gutters);
   if (directColCut !== null) {
     const left = runs.filter((r) => rectRight(r.rect) <= directColCut);
     const rightSide = runs.filter((r) => r.rect.x >= directColCut);
     if (left.length && rightSide.length && left.length + rightSide.length === runs.length) {
       return [
-        ...xyCutPartition(left, medianEm, depth + 1),
-        ...xyCutPartition(rightSide, medianEm, depth + 1),
+        ...xyCutPartition(left, medianEm, gutters, depth + 1),
+        ...xyCutPartition(rightSide, medianEm, gutters, depth + 1),
       ];
     }
   }
@@ -289,19 +439,24 @@ function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): Inter
   //    multi-span full-width titles, abstracts, spanning figures, and footers!
   const regionBox = unionRects(runs.map((r) => r.rect));
   const provLines = buildProvisionalLines(runs, medianEm);
-  const approxCenter = regionBox.x + regionBox.width / 2;
+  // Where columns would part: at the narrow gutters inside the region, else at its middle.
+  const probes = gutters
+    .filter((g) => g.x > regionBox.x && g.x < rectRight(regionBox))
+    .filter((g) => g.top < rectBottom(regionBox) && g.bottom > regionBox.y)
+    .map((g) => g.x);
+  if (!probes.length) probes.push(regionBox.x + regionBox.width / 2);
 
-  // Exclude lines that continuously span across the middle of the region before probing column gutters
+  // Exclude lines that continuously span across a probe before looking for column gutters
   const nonSpanningRuns: InternalRun[] = [];
   for (const pl of provLines) {
-    if (!lineSpansAcross(pl.runs, approxCenter, medianEm)) {
+    if (!probes.some((x) => lineSpansAcross(pl.runs, x, medianEm, gutters))) {
       nonSpanningRuns.push(...pl.runs);
     }
   }
 
-  const latentColCut = findColumnCut(nonSpanningRuns, medianEm);
+  const latentColCut = findColumnCut(nonSpanningRuns, medianEm, gutters);
   if (latentColCut !== null) {
-    const spanningLines = provLines.filter((pl) => lineSpansAcross(pl.runs, latentColCut, medianEm));
+    const spanningLines = provLines.filter((pl) => lineSpansAcross(pl.runs, latentColCut, medianEm, gutters));
     if (spanningLines.length > 0 && spanningLines.length < provLines.length) {
       const spanBands: Array<[number, number]> = [];
       for (const sl of spanningLines.sort((a, b) => a.box.y - b.box.y)) {
@@ -333,7 +488,7 @@ function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): Inter
       if (after.length) zones.push(after);
 
       if (zones.length > 1) {
-        return zones.flatMap((zone) => xyCutPartition(zone, medianEm, depth + 1));
+        return zones.flatMap((zone) => xyCutPartition(zone, medianEm, gutters, depth + 1));
       }
     }
   }
@@ -344,12 +499,12 @@ function xyCutPartition(runs: InternalRun[], medianEm: number, depth = 0): Inter
     const top = runs.filter((r) => r.rect.y + r.rect.height / 2 < hCut);
     const bot = runs.filter((r) => r.rect.y + r.rect.height / 2 >= hCut);
     if (top.length && bot.length) {
-      const topHasCol = findColumnCut(top, medianEm) !== null;
-      const botHasCol = findColumnCut(bot, medianEm) !== null;
+      const topHasCol = findColumnCut(top, medianEm, gutters) !== null;
+      const botHasCol = findColumnCut(bot, medianEm, gutters) !== null;
       if (topHasCol || botHasCol || depth < 2) {
         return [
-          ...xyCutPartition(top, medianEm, depth + 1),
-          ...xyCutPartition(bot, medianEm, depth + 1),
+          ...xyCutPartition(top, medianEm, gutters, depth + 1),
+          ...xyCutPartition(bot, medianEm, gutters, depth + 1),
         ];
       }
     }
@@ -736,8 +891,14 @@ export function buildPageLayout(
   const backgroundRuns = usable.filter((r) => r.isBackground);
 
   const foreground = groupBracketedRows(groupOperatorLimits(horizontalRuns, medianEm), medianEm);
+  // The text size as a share of the page width: rect heights are shares of its height.
+  const [logicalWidth, logicalHeight] =
+    mainRotation % 180 === 0
+      ? [viewportSize.width, viewportSize.height]
+      : [viewportSize.height, viewportSize.width];
+  const gutters = findNarrowGutters(foreground, medianEm, (medianEm * logicalHeight) / logicalWidth);
   const orderedBlocks: Array<{ runs: InternalRun[]; vertical: boolean }> = [];
-  for (const part of xyCutPartition(foreground, medianEm)) {
+  for (const part of xyCutPartition(foreground, medianEm, gutters)) {
     orderedBlocks.push({ runs: part, vertical: false });
   }
   if (verticalRuns.length) {
