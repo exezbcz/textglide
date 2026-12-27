@@ -146,9 +146,10 @@ export class PageRegistry {
   }
 
   isInsideMountedPage(target: EventTarget | null): boolean {
-    if (!(target instanceof Node)) return false;
+    if (!target || typeof (target as Node).nodeType !== "number") return false;
+    const node = target as Node;
     for (const mp of this.mounted.values()) {
-      if (mp.pageElement.contains(target)) return true;
+      if (mp.pageElement.contains(node)) return true;
     }
     return false;
   }

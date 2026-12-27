@@ -32,11 +32,12 @@ function collectDirectTextSpans(textLayer: HTMLElement): HTMLElement[] {
   const spans: HTMLElement[] = [];
   const visit = (parent: HTMLElement) => {
     for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
-      if (!(child instanceof HTMLElement)) continue;
-      if (child.classList.contains("markedContent")) {
-        visit(child);
-      } else if (child.tagName === "SPAN") {
-        spans.push(child);
+      if (child.nodeType !== 1) continue;
+      const el = child as HTMLElement;
+      if (el.classList.contains("markedContent")) {
+        visit(el);
+      } else if (el.tagName === "SPAN") {
+        spans.push(el);
       }
     }
   };
@@ -111,9 +112,10 @@ export function measurePageFromDom(
       const data = textNode.data;
       const len = data.length;
       if (len > 0 && data.trim()) {
-        measureRange.setStart(textNode, 0);
-        measureRange.setEnd(textNode, len);
-        const rangeBox = measureRange.getBoundingClientRect();
+        const range = textNode.ownerDocument === doc ? measureRange : textNode.ownerDocument.createRange();
+        range.setStart(textNode, 0);
+        range.setEnd(textNode, len);
+        const rangeBox = range.getBoundingClientRect();
         const box = rangeBox.width > 0 && rangeBox.height > 0 ? rangeBox : element.getBoundingClientRect();
         const logicalRect = clientRectToLogical(box, bounds, mainRotation);
         if (logicalRect) {

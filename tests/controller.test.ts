@@ -32,11 +32,20 @@ class FakeTarget {
 }
 
 class FakeNode extends FakeTarget {
+  nodeType = 0;
   ownerDocument: any = null;
-  parentNode: FakeElement | null = null;
+  parentNode: FakeNode | null = null;
   get isConnected(): boolean {
-    for (let n: FakeNode | null = this; n; n = n.parentNode) if (n === this.ownerDocument?.body) return true;
+    for (let n: FakeNode | null = this; n; n = n.parentNode) {
+      if (n === this.ownerDocument?.body) return true;
+      if (n instanceof FakeShadowRoot && n.host?.isConnected) return true;
+    }
     return false;
+  }
+  getRootNode(): FakeNode | any {
+    let n: FakeNode = this;
+    while (n.parentNode) n = n.parentNode;
+    return n instanceof FakeShadowRoot ? n : this.ownerDocument ?? n;
   }
   contains(other: FakeNode | null): boolean {
     for (let n = other; n; n = n.parentNode) if (n === this) return true;
@@ -44,7 +53,38 @@ class FakeNode extends FakeTarget {
   }
 }
 
+class FakeShadowRoot extends FakeNode {
+  override nodeType = 11;
+  host: FakeElement;
+  childNodes: FakeNode[] = [];
+  activeElement: FakeElement | null = null;
+  getSelection?: () => any;
+  constructor(host: FakeElement) {
+    super();
+    this.host = host;
+    this.ownerDocument = host.ownerDocument;
+  }
+  append(...nodes: FakeNode[]) {
+    for (const n of nodes) {
+      n.parentNode = this;
+      this.childNodes.push(n);
+      const adopt = (x: FakeNode) => {
+        x.ownerDocument = this.ownerDocument;
+        if (x instanceof FakeElement) {
+          x.childNodes.forEach(adopt);
+          if (x.shadowRoot) {
+            x.shadowRoot.ownerDocument = this.ownerDocument;
+            x.shadowRoot.childNodes.forEach(adopt);
+          }
+        }
+      };
+      adopt(n);
+    }
+  }
+}
+
 class FakeText extends FakeNode {
+  override nodeType = 3;
   data: string;
   box: () => Box;
   constructor(data: string, box: () => Box) {
@@ -58,6 +98,7 @@ class FakeText extends FakeNode {
 }
 
 class FakeElement extends FakeNode {
+  override nodeType = 1;
   tagName: string;
   className: string;
   attrs = new Map<string, string>();
@@ -67,23 +108,30 @@ class FakeElement extends FakeNode {
   dir = "";
   tabIndex = -1;
   isContentEditable = false;
+  shadowRoot: FakeShadowRoot | null = null;
   box: () => Box = () => ({ left: 0, top: 0, width: 0, height: 0 });
   constructor(tag: string, className = "") {
     super();
     this.tagName = tag.toUpperCase();
     this.className = className;
   }
+  attachShadow(): FakeShadowRoot {
+    this.shadowRoot = new FakeShadowRoot(this);
+    return this.shadowRoot;
+  }
   get classList() {
     return { contains: (c: string) => this.className.split(" ").includes(c) };
   }
   get parentElement() {
-    return this.parentNode;
+    return this.parentNode instanceof FakeElement ? this.parentNode : null;
   }
   get firstElementChild() {
     return this.childNodes.find((c) => c instanceof FakeElement) ?? null;
   }
   get nextElementSibling() {
-    const all = (this.parentNode?.childNodes ?? []).filter((c) => c instanceof FakeElement);
+    const siblings =
+      this.parentNode instanceof FakeElement || this.parentNode instanceof FakeShadowRoot ? this.parentNode.childNodes : [];
+    const all = siblings.filter((c) => c instanceof FakeElement);
     return all[all.indexOf(this) + 1] ?? null;
   }
   append(...nodes: FakeNode[]) {
@@ -92,13 +140,21 @@ class FakeElement extends FakeNode {
       this.childNodes.push(n);
       const adopt = (x: FakeNode) => {
         x.ownerDocument = this.ownerDocument;
-        if (x instanceof FakeElement) x.childNodes.forEach(adopt);
+        if (x instanceof FakeElement) {
+          x.childNodes.forEach(adopt);
+          if (x.shadowRoot) {
+            x.shadowRoot.ownerDocument = this.ownerDocument;
+            x.shadowRoot.childNodes.forEach(adopt);
+          }
+        }
       };
       adopt(n);
     }
   }
   remove() {
-    if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this);
+    if (this.parentNode instanceof FakeElement || this.parentNode instanceof FakeShadowRoot) {
+      this.parentNode.childNodes = this.parentNode.childNodes.filter((c) => c !== this);
+    }
     this.parentNode = null;
   }
   setAttribute(k: string, v: string) {
@@ -124,14 +180,24 @@ class FakeElement extends FakeNode {
     });
   }
   closest(selector: string): FakeElement | null {
-    for (let n: FakeElement | null = this; n; n = n.parentNode) if (n.matches(selector)) return n;
+    for (let n: FakeElement | null = this; n; n = n.parentElement) if (n.matches(selector)) return n;
     return null;
   }
   getBoundingClientRect() {
     return rect(this.box());
   }
+  getClientRects() {
+    const b = this.box();
+    return b.width > 0 || b.height > 0 ? [rect(b)] : [];
+  }
   focus() {
-    this.ownerDocument.activeElement = this;
+    const root = this.getRootNode();
+    if (root instanceof FakeShadowRoot) {
+      root.activeElement = this;
+      this.ownerDocument.activeElement = root.host;
+    } else {
+      this.ownerDocument.activeElement = this;
+    }
   }
 }
 
@@ -162,6 +228,7 @@ Object.assign(globalThis, {
   Node: FakeNode,
   Element: FakeElement,
   HTMLElement: FakeElement,
+  ShadowRoot: FakeShadowRoot,
   Text: FakeText,
   NodeFilter: { SHOW_TEXT: 4 },
 });
@@ -175,11 +242,15 @@ type Options = Parameters<typeof createPdfSelection>[0];
 const PAGE = { width: 600, height: 800, gap: 20 };
 type Line = { text: string; x: number; y: number; width?: number };
 
-function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: number; viewport?: number } = {}) {
+function createHarness(
+  options: Partial<Options> = {},
+  setup: { maxScroll?: number; viewport?: number; shadow?: boolean } = {},
+) {
   const viewport = setup.viewport ?? 800;
   const maxScroll = setup.maxScroll ?? 100_000;
   const doc = new FakeTarget() as any;
   const view = new FakeTarget() as any;
+  doc.nodeType = 9;
   doc.defaultView = view;
   doc.body = new FakeElement("body");
   doc.body.ownerDocument = doc;
@@ -222,7 +293,16 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
   });
 
   const scroller = new FakeElement("div", "scroller") as any;
-  doc.body.append(scroller);
+  let shadowHost: FakeElement | null = null;
+  let shadowRoot: FakeShadowRoot | null = null;
+  if (setup.shadow) {
+    shadowHost = new FakeElement("div", "shadow-host");
+    doc.body.append(shadowHost);
+    shadowRoot = shadowHost.attachShadow();
+    shadowRoot.append(scroller);
+  } else {
+    doc.body.append(scroller);
+  }
   scroller.box = () => ({ left: 0, top: 0, width: PAGE.width, height: viewport });
   Object.assign(scroller, { clientWidth: PAGE.width, clientHeight: viewport, scrollHeight: maxScroll + viewport, scrollLeft: 0 });
   let scrollTop = 0;
@@ -355,6 +435,8 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
     doc,
     view,
     scroller,
+    shadowHost,
+    shadowRoot,
     native,
     captures,
     selection,
@@ -946,4 +1028,313 @@ test("reset forgets the old document, and its late page loads never reach the ne
   assert.match(text, /new page 4/);
   assert.doesNotMatch(text, /old page/);
   h.destroy();
+});
+
+// --- 12. Shadow DOM & hidden container ---
+
+test("sets data-textglide-root on mount and removes it on destroy", () => {
+  const h = createHarness();
+  assert.equal(h.scroller.attrs.has("data-textglide-root"), true);
+  h.destroy();
+  assert.equal(h.scroller.attrs.has("data-textglide-root"), false);
+});
+
+test("hidden container ignores copy and keyboard shortcuts", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  h.scroller.focus();
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+
+  // Hide the container (display: none -> empty getClientRects())
+  h.scroller.box = () => ({ left: 0, top: 0, width: 0, height: 0 });
+
+  const data = new Map<string, string>();
+  const copyEvent = h.dispatch(p.textLayer, "copy", {
+    clipboardData: { setData: (t: string, v: string) => data.set(t, v) },
+  });
+  assert.equal(copyEvent.defaultPrevented, false);
+  assert.equal(data.get("text/plain"), undefined);
+
+  const selectAllEvent = h.key("a", { metaKey: true });
+  assert.equal(selectAllEvent.defaultPrevented, false);
+  const escEvent = h.key("Escape");
+  assert.equal(escEvent.defaultPrevented, false);
+  assert.ok(h.selection.getSelection(), "Escape while hidden must not clear selection");
+  h.destroy();
+});
+
+test("Shadow DOM: uses shadowRoot selection, unwraps activeElement, and respects composedPath editables", () => {
+  const h = createHarness({}, { shadow: true });
+  let shadowSelReads = 0;
+  h.shadowRoot!.getSelection = () => {
+    shadowSelReads++;
+    return h.native;
+  };
+  const p = h.addPage(1, body("a"));
+  assert.equal(h.scroller.attrs.has("data-textglide-root"), true);
+
+  // Focusing the scroller inside ShadowRoot updates shadowRoot.activeElement (while doc.activeElement is the host)
+  h.scroller.focus();
+  assert.equal(h.doc.activeElement, h.shadowHost);
+  assert.equal(h.shadowRoot!.activeElement, h.scroller);
+
+  // Cmd+A works inside Shadow DOM because getActiveElement() resolves shadowRoot.activeElement
+  assert.equal(h.key("a", { metaKey: true }).defaultPrevented, true);
+  assert.ok(h.selection.getSelection());
+  assert.ok(shadowSelReads > 0, "syncNativeSelection should query shadowRoot.getSelection()");
+
+  // Copy works when event target is retargeted at document level to the shadow host
+  const copyFrom = (target: FakeTarget, composedPath?: FakeTarget[]) => {
+    const data = new Map<string, string>();
+    const event = h.dispatch(target, "copy", {
+      composedPath: composedPath ? () => composedPath : undefined,
+      clipboardData: { setData: (t: string, v: string) => data.set(t, v) },
+    });
+    return { event, text: data.get("text/plain") };
+  };
+  const copied = copyFrom(h.shadowHost!, [p.textLayer, h.scroller, h.shadowRoot!, h.shadowHost!, h.doc.body]);
+  assert.equal(copied.event.defaultPrevented, true);
+  assert.match(copied.text ?? "", /a body text line number 0/);
+
+  // An editable <input> inside a nested ShadowRoot must not be hijacked on copy or keydown
+  const nestedHost = new FakeElement("div", "nested-host");
+  h.doc.body.append(nestedHost);
+  const nestedRoot = nestedHost.attachShadow();
+  const nestedInput = new FakeElement("input");
+  nestedRoot.append(nestedInput);
+
+  // Case A: composedPath()[0] is the editable inside shadow DOM even though event.target is retargeted to nestedHost
+  const inputCopy = copyFrom(nestedHost, [nestedInput, nestedRoot, nestedHost, h.doc.body]);
+  assert.equal(inputCopy.event.defaultPrevented, false);
+  assert.equal(inputCopy.text, undefined);
+
+  // Case B: nestedInput is focused (doc.activeElement === nestedHost, nestedHost.shadowRoot.activeElement === nestedInput)
+  nestedInput.focus();
+  const escInNestedInput = h.dispatch(nestedHost, "keydown", {
+    key: "Escape",
+    composedPath: () => [nestedInput, nestedRoot, nestedHost, h.doc.body],
+  });
+  assert.equal(escInNestedInput.defaultPrevented, false);
+  assert.ok(h.selection.getSelection(), "Escape inside nested shadow input must not clear PDF selection");
+
+  h.destroy();
+  assert.equal(h.scroller.attrs.has("data-textglide-root"), false);
+});
+
+test("cross-realm Shadow DOM: binds composed host Document, measures foreign nodes, and handles drag/copy/keydown", () => {
+  const hostDoc = new FakeTarget() as any;
+  const hostView = new FakeTarget() as any;
+  hostDoc.nodeType = 9;
+  hostDoc.defaultView = hostView;
+  hostDoc.body = new FakeElement("body");
+  hostDoc.body.ownerDocument = hostDoc;
+  hostDoc.activeElement = hostDoc.body;
+
+  let frames = new Map<number, (ts: number) => void>();
+  let nextId = 1;
+  Object.assign(hostView, {
+    navigator: { platform: "MacIntel" },
+    innerWidth: PAGE.width,
+    innerHeight: PAGE.height,
+    setTimeout: () => nextId++,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn: (ts: number) => void) => (frames.set(nextId, fn), nextId++),
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+  });
+
+  // Shadow host lives in hostDoc; shadow contents belong to a separate realm/document (not instanceof Node/Element/ShadowRoot)
+  const shadowHost = new FakeElement("div", "foreign-host");
+  hostDoc.body.append(shadowHost);
+
+  const innerDoc = new FakeTarget() as any;
+  innerDoc.nodeType = 9;
+  innerDoc.defaultView = new FakeTarget();
+  let innerRangeCalls = 0;
+  let textDocRangeCalls = 0;
+  innerDoc.createRange = () => (innerRangeCalls++, new FakeRange());
+  const textDoc = { nodeType: 9, createRange: () => (textDocRangeCalls++, new FakeRange()) };
+
+  const foreignShadowRoot: any = {
+    nodeType: 11,
+    host: shadowHost,
+    ownerDocument: innerDoc,
+    activeElement: null as any,
+  };
+  shadowHost.shadowRoot = foreignShadowRoot;
+
+  class ForeignElement extends FakeTarget {
+    nodeType = 1;
+    tagName: string;
+    className: string;
+    ownerDocument = innerDoc;
+    parentNode: any = null;
+    childNodes: any[] = [];
+    dataset: Record<string, string> = {};
+    style = { getPropertyValue: () => "", outline: "" };
+    dir = "";
+    tabIndex = -1;
+    isConnected = true;
+    attrs = new Map<string, string>();
+    box: () => Box;
+    constructor(tag: string, className = "", boxFn: () => Box = () => ({ left: 0, top: 0, width: 0, height: 0 })) {
+      super();
+      this.tagName = tag.toUpperCase();
+      this.className = className;
+      this.box = boxFn;
+    }
+    get classList() {
+      return { contains: (c: string) => this.className.split(" ").includes(c) };
+    }
+    get firstElementChild() {
+      return this.childNodes.find((c) => c.nodeType === 1) ?? null;
+    }
+    get nextElementSibling() {
+      const siblings = this.parentNode?.childNodes?.filter((c: any) => c.nodeType === 1) ?? [];
+      return siblings[siblings.indexOf(this) + 1] ?? null;
+    }
+    get parentElement() {
+      return this.parentNode?.nodeType === 1 ? this.parentNode : null;
+    }
+    append(...nodes: any[]) {
+      for (const n of nodes) {
+        n.parentNode = this;
+        this.childNodes.push(n);
+      }
+    }
+    contains(other: any) {
+      for (let n = other; n; n = n.parentNode) if (n === this) return true;
+      return false;
+    }
+    getRootNode() {
+      return foreignShadowRoot;
+    }
+    setAttribute(k: string, v: string) {
+      this.attrs.set(k, v);
+    }
+    removeAttribute(k: string) {
+      this.attrs.delete(k);
+    }
+    querySelector() {
+      return null;
+    }
+    closest() {
+      return null;
+    }
+    getBoundingClientRect() {
+      return rect(this.box());
+    }
+    getClientRects() {
+      const b = this.box();
+      return b.width > 0 || b.height > 0 ? [rect(b)] : [];
+    }
+    focus() {
+      foreignShadowRoot.activeElement = this;
+      hostDoc.activeElement = shadowHost;
+    }
+  }
+
+  const scroller: any = new ForeignElement("div", "scroller", () => ({ left: 0, top: 0, width: PAGE.width, height: PAGE.height }));
+  Object.assign(scroller, {
+    clientWidth: PAGE.width,
+    clientHeight: PAGE.height,
+    scrollHeight: PAGE.height,
+    scrollTop: 0,
+    scrollLeft: 0,
+    setPointerCapture: () => {},
+    releasePointerCapture: () => {},
+  });
+
+  const pageElement: any = new ForeignElement("div", "page", () => ({ left: 0, top: 0, width: PAGE.width, height: PAGE.height }));
+  const textLayer: any = new ForeignElement("div", "textLayer", () => ({ left: 0, top: 0, width: PAGE.width, height: PAGE.height }));
+  const lineBox = () => ({ left: 60, top: 60, width: 120, height: 14 });
+  const span: any = new ForeignElement("span", "", lineBox);
+  const textNode: any = {
+    nodeType: 3,
+    ownerDocument: textDoc,
+    parentNode: span,
+    data: "cross realm shadow",
+    length: 18,
+    isConnected: true,
+    box: lineBox,
+  };
+  span.append(textNode);
+  textLayer.append(span);
+  pageElement.append(textLayer);
+  scroller.append(pageElement);
+
+  innerDoc.createTreeWalker = (root: any) => {
+    const texts: any[] = [];
+    const visit = (n: any) => {
+      if (n.nodeType === 3) texts.push(n);
+      else if (n.childNodes) n.childNodes.forEach(visit);
+    };
+    visit(root);
+    return { nextNode: () => texts.shift() ?? null };
+  };
+
+  // Sanity: foreign nodes are not instanceof main-realm DOM constructors, and scroller.ownerDocument !== hostDoc
+  assert.equal(scroller instanceof FakeNode, false);
+  assert.equal(span instanceof FakeElement, false);
+  assert.equal(foreignShadowRoot instanceof FakeShadowRoot, false);
+  assert.notEqual(scroller.ownerDocument, hostDoc);
+
+  // Native selection retargeted to shadowHost (outside container.contains)
+  const nativeSel = {
+    isCollapsed: false,
+    rangeCount: 1,
+    getRangeAt: () => ({ commonAncestorContainer: shadowHost }),
+    setBaseAndExtent: () => {},
+    removeAllRanges: () => {},
+  };
+  hostDoc.getSelection = () => nativeSel;
+
+  const selection = createPdfSelection({ scroller, renderOverlay: false, probeVectorInk: false });
+  selection.registerPage({ page: 1, pageElement, textLayer });
+  assert.equal(selection.getPageLayout(1)!.runs.length, 1, "foreign-realm span measured");
+  assert.equal(textDocRangeCalls, 1, "uses textNode.ownerDocument.createRange() when ownerDocument differs");
+  assert.equal(innerRangeCalls, 1);
+
+  const fire = (target: any, type: string, init: Record<string, unknown> = {}) => {
+    const event: any = {
+      type,
+      target,
+      defaultPrevented: false,
+      stopped: false,
+      preventDefault: () => (event.defaultPrevented = true),
+      stopPropagation: () => (event.stopped = true),
+      ...init,
+    };
+    const path = target === hostDoc ? [hostDoc] : [target, scroller, hostDoc];
+    for (const n of [...path].reverse()) if (!event.stopped) n.fire(event, true);
+    for (const n of path) if (!event.stopped) n.fire(event, false);
+    return event;
+  };
+
+  // pointerdown hits scroller (foreign target), while pointermove & pointerup arrive on composed hostDoc
+  assert.equal(fire(textLayer, "mousedown", { button: 0 }).defaultPrevented, true);
+  fire(textLayer, "pointerdown", { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, clientX: 62, clientY: 67 });
+  fire(hostDoc, "pointermove", { pointerId: 1, pointerType: "mouse", buttons: 1, clientX: 140, clientY: 67 });
+  const due = frames;
+  frames = new Map();
+  for (const fn of due.values()) fn((clock += 16.667));
+  fire(hostDoc, "pointerup", { pointerId: 1, pointerType: "mouse", buttons: 0, clientX: 140, clientY: 67 });
+
+  assert.match(selection.getSelection()?.text ?? "", /^cross realm/);
+
+  // Copy dispatched on hostDoc with commonAncestorContainer === shadowHost succeeds
+  const copied = new Map<string, string>();
+  const copyEv = fire(hostDoc, "copy", {
+    composedPath: () => [textLayer, scroller, foreignShadowRoot, shadowHost, hostDoc.body],
+    clipboardData: { setData: (t: string, v: string) => copied.set(t, v) },
+  });
+  assert.equal(copyEv.defaultPrevented, true);
+  assert.match(copied.get("text/plain") ?? "", /^cross realm/);
+
+  // Escape dispatched on hostDoc clears selection
+  const escEv = fire(hostDoc, "keydown", { key: "Escape" });
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(selection.getSelection(), null);
+
+  selection.destroy();
+  assert.equal(hostDoc.listeners.length, 0);
 });
