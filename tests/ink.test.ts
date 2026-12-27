@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { buildPageLayout } from "../packages/core/src/layout.ts";
 import {
+  MAX_PROBE_PIXELS,
   classifyInkPixels,
   expandRectsToVectorInk,
   getVectorInkMask,
   inkMaskState,
+  probeDimensions,
 } from "../packages/core/src/inkProbe.ts";
 
 type Rgb = [number, number, number];
@@ -55,15 +57,36 @@ class FakeCanvas {
 }
 
 class FakeOffscreenCanvas {
+  width: number;
+  height: number;
   source: FakeCanvas | null = null;
+  constructor(width = W, height = H) {
+    this.width = width;
+    this.height = height;
+  }
   getContext() {
     return {
       drawImage: (source: FakeCanvas) => {
         this.source = source;
       },
-      getImageData: () => {
-        this.source!.reads++;
-        return { data: this.source!.pixels.slice() };
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const src = this.source!;
+        src.reads++;
+        if (w === src.width && h === src.height) return { data: src.pixels.slice() };
+        const out = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) {
+          const sy = Math.min(src.height - 1, Math.floor(((y + 0.5) * src.height) / h));
+          for (let x = 0; x < w; x++) {
+            const sx = Math.min(src.width - 1, Math.floor(((x + 0.5) * src.width) / w));
+            const si = (sy * src.width + sx) * 4;
+            const di = (y * w + x) * 4;
+            out[di] = src.pixels[si];
+            out[di + 1] = src.pixels[si + 1];
+            out[di + 2] = src.pixels[si + 2];
+            out[di + 3] = src.pixels[si + 3];
+          }
+        }
+        return { data: out };
       },
     };
   }
@@ -215,4 +238,33 @@ test("one ink-less run early on a finished page does not look unfinished", () =>
 test("inkMaskState tolerates a missing canvas", () => {
   assert.deepEqual(inkMaskState(null), { revision: 0, provisional: false });
   assert.deepEqual(inkMaskState(undefined), { revision: 0, provisional: false });
+});
+
+test("probeDimensions leaves normal pages untouched and caps oversized pages to MAX_PROBE_PIXELS", () => {
+  assert.deepEqual(probeDimensions({ width: 816, height: 1056 }), { width: 816, height: 1056 });
+
+  const huge = { width: 4762, height: 3368 };
+  const capped = probeDimensions(huge);
+  assert.ok(capped.width * capped.height <= MAX_PROBE_PIXELS, `${capped.width}x${capped.height} exceeds cap`);
+  assert.ok(capped.width < huge.width && capped.height < huge.height);
+  const ratioDiff = Math.abs(capped.width / capped.height - huge.width / huge.height);
+  assert.ok(ratioDiff < 0.01, `aspect ratio drifted by ${ratioDiff}`);
+});
+
+test("expandRectsToVectorInk hugs vector brackets accurately when pageSize exceeds MAX_PROBE_PIXELS", () => {
+  const hugeSize = { width: 4762, height: 3368 };
+  const layout = layoutOf([PROSE, MATH]);
+
+  const plain = new FakeCanvas().fill(WHITE).text(BLACK, PROSE).text(BLACK, MATH);
+  const [plainOut] = expandRectsToVectorInk([norm(MATH)], plain.el, hugeSize, layout);
+  assert.equal(plainOut.x, norm(MATH).x);
+
+  const withBracket = new FakeCanvas().fill(WHITE).text(BLACK, PROSE).text(BLACK, MATH);
+  withBracket.bracket(BLACK, BRACKET_X, 200, 24);
+  const mask = getVectorInkMask(withBracket.el, hugeSize, layout);
+  assert.ok(mask);
+  assert.ok(mask.width * mask.height <= MAX_PROBE_PIXELS);
+
+  const [out] = expandRectsToVectorInk([norm(MATH)], withBracket.el, hugeSize, layout);
+  assert.ok(out.x <= BRACKET_X / W, `expected highlight x (${out.x}) to reach bracket (${BRACKET_X / W})`);
 });

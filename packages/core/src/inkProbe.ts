@@ -295,6 +295,22 @@ function readCanvasPixels(canvas: HTMLCanvasElement, w: number, h: number): Uint
   }
 }
 
+/** Maximum pixel budget for offscreen canvas readback to keep ink probing fast at high zoom/page sizes. */
+export const MAX_PROBE_PIXELS = 1_200_000;
+
+/** Compute aspect-preserving probe dimensions capped to `MAX_PROBE_PIXELS`. */
+export function probeDimensions(pageSize: { width: number; height: number }): { width: number; height: number } {
+  const rawW = Math.max(1, Math.round(pageSize.width));
+  const rawH = Math.max(1, Math.round(pageSize.height));
+  const area = rawW * rawH;
+  if (area <= MAX_PROBE_PIXELS) return { width: rawW, height: rawH };
+  const scale = Math.sqrt(MAX_PROBE_PIXELS / area);
+  return {
+    width: Math.max(3, Math.floor(rawW * scale)),
+    height: Math.max(3, Math.floor(rawH * scale)),
+  };
+}
+
 /**
  * Build (or retrieve) the cached vector-only ink mask for `canvas`.
  *
@@ -311,9 +327,10 @@ export function getVectorInkMask(
   pageSize: { width: number; height: number },
   layout: PageLayout,
 ): CachedInkMask | null {
-  const w = Math.max(1, Math.round(pageSize.width));
-  const h = Math.max(1, Math.round(pageSize.height));
-  if (!(canvas.width > 0 && canvas.height > 0 && w > 2 && h > 2)) return null;
+  const rawW = Math.max(1, Math.round(pageSize.width));
+  const rawH = Math.max(1, Math.round(pageSize.height));
+  if (!(canvas.width > 0 && canvas.height > 0 && rawW > 2 && rawH > 2)) return null;
+  const { width: w, height: h } = probeDimensions(pageSize);
 
   const cached = maskCache.get(canvas);
   const existing =
