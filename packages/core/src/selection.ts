@@ -93,8 +93,26 @@ function isMacPlatform(doc: Document): boolean {
   return /Mac|iPhone|iPad|iPod/u.test(nav?.platform ?? nav?.userAgent ?? "");
 }
 
+function isElementNode(target: unknown): target is Element {
+  return Boolean(target && typeof target === "object" && (target as Node).nodeType === 1);
+}
+
+function isShadowRootNode(node: unknown): node is ShadowRoot {
+  return Boolean(node && typeof node === "object" && (node as Node).nodeType === 11 && "host" in node);
+}
+
+/** Resolve the outermost composed Document hosting `el` (supports nested and cross-realm Shadow DOM). */
+function getComposedDocument(el: Node): Document {
+  let root: Node = typeof el.getRootNode === "function" ? el.getRootNode() : (el.ownerDocument ?? document);
+  while (isShadowRootNode(root) && root.host) {
+    root = typeof root.host.getRootNode === "function" ? root.host.getRootNode() : (root.host.ownerDocument ?? root);
+  }
+  if (root && root.nodeType === 9) return root as Document;
+  return el.ownerDocument ?? document;
+}
+
 function isEditableNode(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
+  if (!isElementNode(target)) return false;
   const tag = target.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   return (target as HTMLElement).isContentEditable === true || Boolean(target.closest("[contenteditable]"));
@@ -122,8 +140,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     onClear,
   } = options;
 
-  const doc = scroller.ownerDocument;
-  const view = doc.defaultView!;
+  const doc = getComposedDocument(scroller);
+  const view = (doc.defaultView ?? scroller.ownerDocument?.defaultView ?? window)!;
   const abort = new AbortController();
   const { signal } = abort;
 
@@ -157,6 +175,35 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const scrollRemainder: AutoscrollRemainder = { x: 0, y: 0 };
   /** Pages registered while hidden (0x0), waiting for a size. */
   const pendingMounts = new Map<number, () => void>();
+
+  container.setAttribute("data-textglide-root", "");
+
+  const getRootNodeSafe = (): ShadowRoot | Document => {
+    const root = typeof container.getRootNode === "function" ? container.getRootNode() : doc;
+    return isShadowRootNode(root) ? root : doc;
+  };
+
+  const getActiveElement = (): Element | null => {
+    const root = getRootNodeSafe();
+    let active: Element | null = isShadowRootNode(root)
+      ? root.activeElement ?? doc.activeElement
+      : doc.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    return active;
+  };
+
+  const getSelectionSafe = (): Selection | null => {
+    const root = getRootNodeSafe();
+    try {
+      const sel = (root as unknown as { getSelection?: () => Selection | null }).getSelection?.();
+      if (sel) return sel;
+    } catch {
+      // Fall back to document.getSelection()
+    }
+    return doc.getSelection();
+  };
 
   const pinnedRange = () =>
     current ? { startPage: current.start.page, endPage: current.end.page } : null;
@@ -385,7 +432,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   /** Sync real browser Selection to mounted DOM slice so native Cmd+C & context menu work. */
   const syncNativeSelection = (selection: DocumentSelection | null) => {
     syncedCarets = null;
-    const native = doc.getSelection();
+    const native = getSelectionSafe();
     if (!native) return;
 
     if (!selection) {
@@ -654,7 +701,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const onMouseDown = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== 0) return;
     if (shouldIgnoreTarget?.(event.target) || isEditableNode(event.target)) return;
-    if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR)) return;
+    if (isElementNode(event.target) && event.target.closest(INTERACTIVE_SELECTOR)) return;
     if (!registry.isInsideMountedPage(event.target)) return;
     // Suppress native text-selection & HTML5 text-drag reliably on mousedown!
     event.preventDefault();
@@ -671,7 +718,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const onPointerDown = (event: PointerEvent) => {
     if (event.defaultPrevented) return;
     if (shouldIgnoreTarget?.(event.target) || isEditableNode(event.target)) return;
-    if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR)) return;
+    if (isElementNode(event.target) && event.target.closest(INTERACTIVE_SELECTOR)) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
 
     // Ignore clicks on native scrollbar tracks/thumbs
@@ -728,7 +775,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       client: point,
       moved: false,
       capturedPointer: false,
-      startedOnLink: event.target instanceof Element && event.target.closest(LINK_SELECTOR) !== null,
+      startedOnLink: isElementNode(event.target) && event.target.closest(LINK_SELECTOR) !== null,
     };
 
     // Shift+click extends from existing selection or collapsed caret (even when clicking in margin!)
@@ -888,7 +935,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   /** Reconcile native touch selection handles back into geometric state & clear `ownsCopy` when selection leaves. */
   const onSelectionChange = () => {
     if (gesture) return;
-    const native = doc.getSelection();
+    const native = getSelectionSafe();
     if (!native || native.isCollapsed || !native.rangeCount) return;
     const range = native.getRangeAt(0);
     if (!container.contains(range.commonAncestorContainer)) {
@@ -926,20 +973,21 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
 
   const onCopy = (event: ClipboardEvent) => {
     if (event.defaultPrevented || !current || !current.text) return;
+    if (!container.getClientRects().length) return;
+    const eventTarget = event.composedPath?.()[0] ?? event.target;
+    const active = getActiveElement();
     // Never hijack copy inside ANY editable input/textarea/contenteditable (inside or outside container!)
-    if (isEditableNode(event.target) || isEditableNode(doc.activeElement)) return;
+    if (isEditableNode(eventTarget) || isEditableNode(active)) return;
 
-    const native = doc.getSelection();
-    if (
-      native &&
-      !native.isCollapsed &&
-      native.rangeCount &&
-      !container.contains(native.getRangeAt(0).commonAncestorContainer)
-    ) {
-      return;
+    const native = getSelectionSafe();
+    if (native && !native.isCollapsed && native.rangeCount) {
+      const anc = native.getRangeAt(0).commonAncestorContainer;
+      const isShadowHost = isElementNode(anc) && Boolean(anc.shadowRoot);
+      if (!container.contains(anc) && !isShadowHost) {
+        return;
+      }
     }
 
-    const active = doc.activeElement;
     const inContainer =
       Boolean(active && container.contains(active)) ||
       Boolean(native?.rangeCount && container.contains(native.getRangeAt(0).commonAncestorContainer)) ||
@@ -1048,10 +1096,12 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
+    if (!container.getClientRects().length) return;
+    const eventTarget = event.composedPath?.()[0] ?? event.target;
+    const active = getActiveElement();
     // Never steal Escape, Cmd+A, or Shift+Arrow from inputs/editors inside or outside the container!
-    if (isEditableNode(event.target) || isEditableNode(doc.activeElement)) return;
+    if (isEditableNode(eventTarget) || isEditableNode(active)) return;
 
-    const active = doc.activeElement;
     const focusedInside = Boolean(active && container.contains(active));
 
     if (event.key === "Escape") {
@@ -1225,6 +1275,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (gesture) releaseCapture(gesture);
     abort.abort();
     setOwning(false);
+    container.removeAttribute("data-textglide-root");
     registry.destroy();
     rectSliceCache.clear();
     current = null;

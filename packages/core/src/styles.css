@@ -4,7 +4,7 @@
  * Override --textglide-color, --textglide-opacity, and --textglide-bar-color on your viewer container.
  */
 
-:root {
+:root, :host, [data-textglide-root] {
   --textglide-color: #1683d8;
   --textglide-opacity: 0.14;
   --textglide-bar-color: #1683d8;
