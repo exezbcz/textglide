@@ -157,6 +157,18 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const scrollRemainder: AutoscrollRemainder = { x: 0, y: 0 };
   /** Pages registered while hidden (0x0), waiting for a size. */
   const pendingMounts = new Map<number, () => void>();
+  /** Pending async vector-ink prewarm cancellations keyed by page number. */
+  const pendingPrewarms = new Map<number, () => void>();
+
+  const cancelPrewarm = (page: number) => {
+    pendingPrewarms.get(page)?.();
+    pendingPrewarms.delete(page);
+  };
+
+  const cancelAllPrewarms = () => {
+    for (const cancel of [...pendingPrewarms.values()]) cancel();
+    pendingPrewarms.clear();
+  };
 
   const pinnedRange = () =>
     current ? { startPage: current.start.page, endPage: current.end.page } : null;
@@ -649,6 +661,54 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     commit(finalized, emitComplete);
   };
 
+  const scheduleInkPrewarm = (layout: PageLayout, force = false) => {
+    if (!probeVectorInk || destroyed) return;
+    const { mp, canvas } = measurePage(layout);
+    if (!mp || !canvas) return;
+    if (!force) {
+      const state = inkMaskState(canvas);
+      if (state.revision > 0 && !state.provisional) return;
+    }
+    if (pendingPrewarms.has(layout.page)) return;
+
+    const epoch = documentEpoch;
+    const run = () => {
+      pendingPrewarms.delete(layout.page);
+      if (destroyed || epoch !== documentEpoch) return;
+      const latest = measurePage(layout);
+      if (!latest.mp || !latest.canvas) return;
+      const before = inkMaskState(latest.canvas).revision;
+      const mask = getVectorInkMask(latest.canvas, latest.pageSize, layout);
+      if (!mask) return;
+      if (
+        mask.revision !== before &&
+        current &&
+        layout.page >= current.start.page &&
+        layout.page <= current.end.page
+      ) {
+        rectSliceCache.delete(layout.page);
+        const refreshed = buildDocumentSelection(current.anchor, current.focus, current.granularity, current.isDragging);
+        if (refreshed) {
+          current = refreshed;
+          lastCommittedSig = selectionSignature(refreshed);
+          paintOverlays(refreshed);
+        }
+      }
+    };
+
+    const win = view as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback.call(view, run, { timeout: 500 });
+      pendingPrewarms.set(layout.page, () => win.cancelIdleCallback?.call(view, id));
+    } else {
+      const id = view.setTimeout(run, 0);
+      pendingPrewarms.set(layout.page, () => view.clearTimeout(id));
+    }
+  };
+
   // --- Event handlers ---
 
   const onMouseDown = (event: MouseEvent) => {
@@ -830,9 +890,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       return;
     }
     if (current) commit(null, false);
-    // Reading the page back takes longer than a frame. Do it now, while nothing is moving yet.
-    const { canvas, pageSize } = measurePage(layout);
-    if (canvas) getVectorInkMask(canvas, pageSize, layout);
+    // Prewarm the vector ink mask asynchronously so pointerdown never blocks the click frame.
+    scheduleInkPrewarm(layout);
   };
 
   const onPointerMove = (event: PointerEvent) => {
@@ -1114,12 +1173,14 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   // --- Public API ---
 
   const unregisterPage = (page: number) => {
+    cancelPrewarm(page);
     pendingMounts.get(page)?.();
     registry.unregister(page);
   };
 
   /** Returns null while the page has no size. */
   const mountPage = (handle: RegisteredPageHandle): (() => void) | null => {
+    cancelPrewarm(handle.page);
     const prevLayout = registry.getLayout(handle.page);
     const res = registry.register(handle, pinnedRange());
     if (!res) return null;
@@ -1156,7 +1217,13 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     }
 
     if (gesture?.moved) scheduleFrame();
-    return res.dispose;
+    scheduleInkPrewarm(layout, true);
+    return () => {
+      if (registry.mounted.get(handle.page)?.layout === layout) {
+        cancelPrewarm(handle.page);
+      }
+      res.dispose();
+    };
   };
 
   const registerPage = (handle: RegisteredPageHandle): (() => void) => {
@@ -1210,6 +1277,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
 
   const reset = () => {
     documentEpoch++;
+    cancelAllPrewarms();
     clear();
     for (const cancel of [...pendingMounts.values()]) cancel();
     registry.destroy();
@@ -1219,6 +1287,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   const destroy = () => {
     destroyed = true;
     preloadGen++;
+    cancelAllPrewarms();
     cancelFrame();
     cancelSettle();
     for (const cancel of [...pendingMounts.values()]) cancel();
