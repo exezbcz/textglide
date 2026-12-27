@@ -175,7 +175,28 @@ export function computeUtf16Ranges(
 
 const LOWER_LETTER_RE = /\p{Ll}/u;
 const HYPHEN_CHARS = new Set(["-", "\u00AD", "\u2010"]);
-const SENTENCE_END_CHARS = new Set([".", "!", "?", ":", '"', "'", ")", "]"]);
+const CJK_RE = /[\u2E80-\u2FDF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/u;
+const SENTENCE_END_CHARS = new Set([
+  ".",
+  "!",
+  "?",
+  ":",
+  '"',
+  "'",
+  ")",
+  "]",
+  "。",
+  "！",
+  "？",
+  "；",
+  "…",
+  "”",
+  "’",
+  "」",
+  "』",
+  "】",
+  "）",
+]);
 
 function endsWithLowerHyphen(text: string): boolean {
   if (text.length < 2) return false;
@@ -196,6 +217,14 @@ function endsWithWhitespace(text: string): boolean {
 
 function endsWithSentencePunct(text: string): boolean {
   return text.length > 0 && SENTENCE_END_CHARS.has(text[text.length - 1]);
+}
+
+/** Return true when joining `left` and `right` across a wrap/column/page boundary needs a space. */
+export function needsJoinSpace(left: string, right: string): boolean {
+  if (!left.length || !right.length) return false;
+  if (endsWithWhitespace(left) || /\s$/u.test(left) || /^\s/u.test(right)) return false;
+  if (CJK_RE.test(left[left.length - 1]) && CJK_RE.test(right[0])) return false;
+  return true;
 }
 
 export type ExtractTextOptions = {
@@ -261,7 +290,7 @@ export function extractSliceText(
             if (dehyphenate && endsWithLowerHyphen(clean) && startsWithLower(trimmedPart)) {
               clean = clean.slice(0, -1) + trimmedPart;
             } else {
-              if (clean.length && !endsWithWhitespace(clean) && !/^\s/u.test(trimmedPart)) clean += " ";
+              if (needsJoinSpace(clean, trimmedPart)) clean += " ";
               clean += trimmedPart;
             }
             prevRun = run;
@@ -289,7 +318,7 @@ export function extractSliceText(
           if (dehyphenate && endsWithLowerHyphen(clean) && startsWithLower(trimmedPart)) {
             clean = clean.slice(0, -1) + trimmedPart;
           } else {
-            if (clean.length && !endsWithWhitespace(clean) && !/^\s/u.test(trimmedPart)) clean += " ";
+            if (needsJoinSpace(clean, trimmedPart)) clean += " ";
             clean += trimmedPart;
           }
           prevRun = run;
@@ -335,7 +364,7 @@ export function joinMultiPageText(pageTexts: readonly string[], dehyphenate = tr
     } else if (endsWithSentencePunct(result)) {
       result += "\n\n" + piece;
     } else {
-      result += " " + piece;
+      result += (needsJoinSpace(result, piece) ? " " : "") + piece;
     }
   }
   return result;
