@@ -20,6 +20,7 @@ import {
   type RawPositionedRun,
 } from "../packages/core/src/index.ts";
 import { PageRegistry } from "../packages/core/src/registry.ts";
+import { needsJoinSpace } from "../packages/core/src/text.ts";
 
 test("XY-Cut recovers 2-column reading order even from interleaved PDF streams", () => {
   // Simulate a PDF stream that emits row 1 left, row 1 right, row 2 left, row 2 right...
@@ -564,5 +565,74 @@ test("line-transition stability: moving to a second line never shifts prior line
     layout.runs[hit.caret.runIndex].lineId,
     line2Id,
     "Pointer past midpoint toward line 2 should transition cleanly to line 2 instead of sticking to line 1",
+  );
+});
+
+test("CJK wrapped lines, column continuations, sentence breaks, cross-page joins, and mixed English spacing", () => {
+  // 1. Pure Chinese wrapped lines join without ASCII space, including Kangxi radicals (\u2E80-\u2FDF)
+  const wrapped = buildPageLayout(1, [
+    { itemIndex: 0, text: "人工智能系统在处理长文档与三⻆", rect: { x: 0.1, y: 0.15, width: 0.6, height: 0.018 } },
+    { itemIndex: 1, text: "函数以及量⼦计算时保持连贯", rect: { x: 0.1, y: 0.175, width: 0.56, height: 0.018 } },
+    { itemIndex: 2, text: "并输出准确结果。", rect: { x: 0.1, y: 0.2, width: 0.35, height: 0.018 } },
+  ]);
+  assert.equal(
+    extractSliceText(wrapped, 0, 0, 2, wrapped.runs[2].text.length).text,
+    "人工智能系统在处理长文档与三⻆函数以及量⼦计算时保持连贯并输出准确结果。",
+  );
+
+  // 2. Two-column Chinese: mid-sentence column continuation joins cleanly without space;
+  //    column ending with CJK sentence punctuation "。" starts a new paragraph ("\n\n")
+  const colContinue = buildPageLayout(1, [
+    { itemIndex: 0, text: "左栏第一行内容用于说明", rect: { x: 0.08, y: 0.15, width: 0.36, height: 0.016 } },
+    { itemIndex: 1, text: "左栏第二行继续展开分析", rect: { x: 0.08, y: 0.171, width: 0.36, height: 0.016 } },
+    { itemIndex: 2, text: "左栏第三行阐述核心方法", rect: { x: 0.08, y: 0.192, width: 0.36, height: 0.016 } },
+    { itemIndex: 3, text: "左栏第四行尚未结束的", rect: { x: 0.08, y: 0.213, width: 0.36, height: 0.016 } },
+    { itemIndex: 4, text: "右栏首行继续接上文", rect: { x: 0.56, y: 0.15, width: 0.36, height: 0.016 } },
+    { itemIndex: 5, text: "右栏第二行补充细节", rect: { x: 0.56, y: 0.171, width: 0.36, height: 0.016 } },
+    { itemIndex: 6, text: "右栏第三行给出示例", rect: { x: 0.56, y: 0.192, width: 0.36, height: 0.016 } },
+    { itemIndex: 7, text: "右栏第四行完成表达。", rect: { x: 0.56, y: 0.213, width: 0.36, height: 0.016 } },
+  ]);
+  assert.equal(colContinue.blocks.length, 2);
+  assert.equal(
+    extractSliceText(colContinue, 0, 0, 7, colContinue.runs[7].text.length).text,
+    "左栏第一行内容用于说明左栏第二行继续展开分析左栏第三行阐述核心方法左栏第四行尚未结束的右栏首行继续接上文右栏第二行补充细节右栏第三行给出示例右栏第四行完成表达。",
+  );
+
+  const colBreak = buildPageLayout(1, [
+    { itemIndex: 0, text: "左栏第一行说明背景", rect: { x: 0.08, y: 0.15, width: 0.36, height: 0.016 } },
+    { itemIndex: 1, text: "左栏第二行介绍流程", rect: { x: 0.08, y: 0.171, width: 0.36, height: 0.016 } },
+    { itemIndex: 2, text: "左栏第三行给出结论", rect: { x: 0.08, y: 0.192, width: 0.36, height: 0.016 } },
+    { itemIndex: 3, text: "左栏在此完整结束。", rect: { x: 0.08, y: 0.213, width: 0.36, height: 0.016 } },
+    { itemIndex: 4, text: "右栏开启新的段落", rect: { x: 0.56, y: 0.15, width: 0.36, height: 0.016 } },
+    { itemIndex: 5, text: "右栏展开新的论点", rect: { x: 0.56, y: 0.171, width: 0.36, height: 0.016 } },
+    { itemIndex: 6, text: "右栏分析应用场景", rect: { x: 0.56, y: 0.192, width: 0.36, height: 0.016 } },
+    { itemIndex: 7, text: "继续讨论下一主题。", rect: { x: 0.56, y: 0.213, width: 0.36, height: 0.016 } },
+  ]);
+  assert.equal(colBreak.blocks.length, 2);
+  assert.equal(
+    extractSliceText(colBreak, 0, 0, 7, colBreak.runs[7].text.length).text,
+    "左栏第一行说明背景左栏第二行介绍流程左栏第三行给出结论左栏在此完整结束。\n\n右栏开启新的段落右栏展开新的论点右栏分析应用场景继续讨论下一主题。",
+  );
+
+  // 3. Cross-page joinMultiPageText: no extra space mid-sentence, "\n\n" after "。"/"！" / "？"
+  assert.equal(
+    joinMultiPageText(["第一页末尾尚未结束", "第二页开头继续。", "第三页开启新段！", "第四页提出疑问？", "第五页给出回答"]),
+    "第一页末尾尚未结束第二页开头继续。\n\n第三页开启新段！\n\n第四页提出疑问？\n\n第五页给出回答",
+  );
+
+  // 4. Mixed CJK + English spacing at line/page boundaries
+  assert.equal(needsJoinSpace("中文", "文本"), false);
+  assert.equal(needsJoinSpace("三⻆", "⼦集"), false);
+  assert.equal(needsJoinSpace("使用", "TextGlide"), true);
+  assert.equal(needsJoinSpace("TextGlide", "插件"), true);
+  assert.equal(needsJoinSpace("hello", "world"), true);
+  const mixed = buildPageLayout(1, [
+    { itemIndex: 0, text: "本项目使用", rect: { x: 0.1, y: 0.15, width: 0.35, height: 0.018 } },
+    { itemIndex: 1, text: "TextGlide", rect: { x: 0.1, y: 0.175, width: 0.35, height: 0.018 } },
+    { itemIndex: 2, text: "处理中文文档", rect: { x: 0.1, y: 0.2, width: 0.4, height: 0.018 } },
+  ]);
+  assert.equal(
+    extractSliceText(mixed, 0, 0, 2, mixed.runs[2].text.length).text,
+    "本项目使用 TextGlide 处理中文文档",
   );
 });
