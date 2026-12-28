@@ -71,8 +71,22 @@ test.describe("11 touch", () => {
     test.skip(browserName !== "chromium", "only its driver can press long");
     const cdp = await context.newCDPSession(page);
     const word = await at(page, 1, "interleaved", "mid");
+    await page.evaluate(() => {
+      const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+      for (const type of ["pointerdown", "pointerup", "pointercancel", "contextmenu", "selectionchange", "click"]) {
+        document.addEventListener(type, () => seen.push(type === "selectionchange" ? `${type}:${getSelection()}` : type), true);
+      }
+    });
     await cdp.send("Input.synthesizeTapGesture", { x: Math.round(word.x), y: Math.round(word.y), duration: 900, tapCount: 1, gestureSourceType: "touch" });
-    await expect.poll(async () => (await events(page)).filter((e) => e.type === "complete").map((e) => e.text)).toEqual(["interleaved"]);
+    // On some systems the driver holds the finger down, and the browser still takes it for a tap. Then there is nothing
+    // to check. Once the browser has pressed long, a missing selection is a fault of ours.
+    await page.waitForTimeout(300);
+    const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+    const pressedLong = seen.some((type) => type === "contextmenu" || type.startsWith("selectionchange"));
+    if (!pressedLong) console.log(`11c: no long press on ${process.platform}, only ${seen.join(", ") || "nothing"}`);
+    test.skip(!pressedLong && process.platform !== "darwin", "the driver of this system did not press long");
+    expect(pressedLong, `a long press, saw ${seen.join(", ")}`).toBe(true);
+    await expect.poll(async () => (await events(page)).filter((e) => e.type === "complete").map((e) => e.text), { message: `saw ${seen.join(", ")}` }).toEqual(["interleaved"]);
     const box = await page.evaluate(() => window.h.overlayBox(1));
     expect(box).not.toBeNull();
     expect(Math.abs(box!.x + box!.w / 2 - word.x)).toBeLessThan(40);
