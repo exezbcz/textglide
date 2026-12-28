@@ -49,7 +49,13 @@ function findSort(e: Elem): Sort {
   const { base } = e;
   if (!base) return "math";
   // A symbol that nobody knows belongs to the formula too, and spoils it
-  if (base.tex !== undefined || (base.math && (!base.error || !base.char))) return "math";
+  if (base.math && (base.tex !== undefined || !base.error || !base.char)) return "math";
+  if (base.tex !== undefined) {
+    const number = /^\d/u.test(base.glyphs[0]?.char ?? "");
+    // A raised number after a word is the mark of a footnote
+    if (hasScripts(e) && (number || base.glyphs.length === 1)) return "math";
+    return number ? "number" : "word";
+  }
   const char = base.char;
   if (isLetters(char)) {
     if (char.length === 1 && hasScripts(e) && !e.error) return "math";
@@ -80,7 +86,10 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
   });
   // In a text without other Greek words, a Greek letter is a symbol wherever it stands
   const greek = elems.some((e) => /[α-ω]{2}/u.test(baseChar(e)));
-  const math = sorts.map((s, i) => s === "math" || known.includes(i) || (!greek && s === "letter" && /[Γ-Ωα-ω]/u.test(baseChar(elems[i])) && gap(i) > 0.15 && gap(i + 1) > 0.15));
+  // Dots typed in a text are only a formula beside a part of one, and not in a row of dots
+  const beside = (i: number, step: number) => (/^[,;]$/u.test(baseChar(elems[i + step] ?? elems[i])) ? i + 2 * step : i + step);
+  const dots = (i: number, formula: (k: number) => boolean) => baseChar(elems[i]) === "…" && [beside(i, -1), beside(i, 1)].every((k) => sorts[k] !== "word" && !/^[.…]$/u.test(elems[k] ? baseChar(elems[k]) : "")) && [beside(i, -1), beside(i, 1)].some(formula);
+  const math = sorts.map((s, i) => s === "math" || known.includes(i) || dots(i, (k) => /^(math|letter)$/u.test(sorts[k])) || (!greek && s === "letter" && /[Γ-Ωα-ω]/u.test(baseChar(elems[i])) && gap(i) > 0.15 && gap(i + 1) > 0.15));
   const binds = (i: number) => math[i] && (kinds[i] === "rel" || kinds[i] === "bin") && !hasScripts(elems[i]);
 
   const partner = new Map<number, number>();
@@ -119,7 +128,9 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
     if ((sorts[i] === "operator" || kinds[i] === "rel") && baseChar(elems[i]) !== ":" && bold(i - 1) && bold(i + 1) && Math.abs(gap(i) - gap(i + 1)) < 0.05 && gap(i) < 0.5) include(i - 1, i + 1);
   }
   // Everything below grows from what is known to be math
-  for (let changed = math.includes(true); changed; ) {
+  for (let changed = math.includes(true), round = 0; changed; round++) {
+    // Real lines take 14 rounds at most. One that takes many more is made up
+    if (round > 50) return math.fill(false);
     changed = false;
     for (let i = 0; i < elems.length; i++) {
       const to = partner.get(i);
@@ -175,7 +186,7 @@ function mathOf(elems: readonly Elem[], size: number, known: readonly number[] =
           if (right && i > 0 && (i === 1 || math[i - 2]) && kinds[i - 1] === "rel" && gap(i) < 0.6 && gap(i - 1) < 0.6 && gap(i + 1) > 0.1 && gap(i + 1) < 0.22) yes = math[i - 1] = true;
           break;
         case "other":
-          yes = (/^[!'%]$/u.test(baseChar(elems[i])) && left && gap(i) < 0.05) || (baseChar(elems[i]) === "#" && right && gap(i + 1) < 0.1) || (baseChar(elems[i]) === "/" && left && gap(i) < 0.1 && gap(i + 1) < 0.1 && free(i + 1));
+          yes = dots(i, (k) => math[k]) || (/^[!'%]$/u.test(baseChar(elems[i])) && left && gap(i) < 0.05) || (baseChar(elems[i]) === "#" && right && gap(i + 1) < 0.1) || (baseChar(elems[i]) === "/" && left && gap(i) < 0.1 && gap(i + 1) < 0.1 && free(i + 1));
           break;
       }
       if (yes) changed = math[i] = true;
@@ -454,6 +465,11 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
     return !ink.glyphs.some((g) => !own.has(g) && g.x1 > x0 && g.x0 < x1 && main.some((m) => Math.abs(m.y - g.y) < 0.2 * size));
   }
 
+  /** The number of an equation, with its prime or index, or null when that can't be read. */
+  function numberOf(inside: Elem[]): string | null {
+    return inside.some(hasScripts) ? attempt(() => `$${(check(inside), write(inside))}$`, []) : inside.map(baseChar).join("");
+  }
+
   /** The whole line as one display formula, or null when it is a line of text. */
   function displayOf(line: Line, column: { x0: number; x1: number } | null, numbered?: { tag: string; glyphs: Glyph[] }): Display | null {
     let { elems } = line;
@@ -469,9 +485,10 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       // Close to the formula, it could also be a line of the text that begins with a reference
       const room = to > 0 && to < last ? elems[to + 1].x0 - elems[to].x1 : 0;
       if (room && /^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && !hasScripts(elems[to]) && (room > 1.5 * size || (room > 0.25 * size && inner.includes(".") && !elems.slice(to + 1).some(isProse) && setApart(line))) && (!column || Math.abs(line.x0 - column.x0) < 0.3 * size)) {
-        tag = inner;
+        const own = numberOf(elems.slice(1, to));
+        if (!own) return null;
         elems = elems.slice(to + 1);
-        return displayOf({ ...line, elems, math: line.math.slice(to + 1), x0: elems[0].x0 }, column, { tag, glyphs: line.elems.flatMap(glyphsOf) });
+        return displayOf({ ...line, elems, math: line.math.slice(to + 1), x0: elems[0].x0 }, column, { tag: own, glyphs: line.elems.flatMap(glyphsOf) });
       }
     }
     if (baseChar(elems[last]) === ")") {
@@ -480,7 +497,9 @@ export function findFormulas(ink: PageInk, layout: PageLayout, given: readonly G
       const inner = elems.slice(from + 1, last).map(baseChar).join("");
       const apart = from > 0 ? elems[from].x0 - elems[from - 1].x1 : 0;
       if (/^[A-Z]?[\d.]+[a-z′']?$/u.test(inner) && (apart > 2 * size || (apart > 0.27 * size && margins.some((x) => Math.abs(line.x1 - x) < 0.3 * size)))) {
-        tag = inner;
+        const own = numberOf(elems.slice(from + 1, last));
+        if (!own) return null;
+        tag = own;
         elems = elems.slice(0, from);
       }
     }
@@ -790,15 +809,20 @@ function partOf(elems: readonly Elem[], chosen: (g: Glyph) => boolean): string |
   const e = elems[first];
   const rows = [...(e.base?.rows ?? []), e.sub, e.sup, ...(e.base && !e.base.tex && (e.sub.length || e.sup.length) ? [[{ ...e, sub: [], sup: [] }]] : [])];
   const hit = rows.filter((row) => row.some((r) => glyphsOf(r).some(chosen)));
-  return hit.length === 1 ? partOf(hit[0], chosen) : null;
+  // The sign of a root and the brackets of a matrix are in none of the rows, and have no LaTeX of their own
+  return hit.length === 1 && placesOf(hit[0], chosen) === placesOf([e], chosen) ? partOf(hit[0], chosen) : null;
 }
 
+/** How many characters of the page were selected in these elements. */
+const placesOf = (elems: readonly Elem[], chosen: (g: Glyph) => boolean) => new Set(elems.flatMap(glyphsOf).filter((g) => g.item >= 0 && chosen(g)).map((g) => g.at)).size;
+
+/** Formulas stand in the text as private characters until it is joined. A document can have some of its own, for its icons. */
 const HOLD = 0xf0000;
 const HOLD_RE = /[\u{F0000}-\u{FFFFD}]/gu;
 
 export type Copier = (range: PageTextRange, options: ExtractTextOptions) => string | null;
 /** The page that was laid out last for a copy. One is enough: a selection changes on one page at a time. */
-export type LaidOut = { by?: Copier; list: Formula[]; page: PageLayout; texts: Array<{ text: string; at: number }> };
+export type LaidOut = { by?: Copier; list: Formula[]; page: PageLayout; texts: Array<{ text: string; at: number }>; held: Map<string, Formula> };
 
 /** An element without what only the reader needed to know about its glyphs, which is most of the memory of a page. */
 const slim = (e: Elem): Elem => ({
@@ -821,6 +845,7 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
   for (const run of layout.runs) length = starts.push(length) && length + run.text.length;
   const runOf = runFinder(layout);
   const kept = new Map(found.formulas.map((f) => [f, { ...f, glyphs: new Set<Glyph>() }]));
+  const theirs = new Set(layout.runs.flatMap(({ text }) => text.match(HOLD_RE) ?? []));
   /** Symbols whose characters in the PDF say nothing, such as TeX's bullet. */
   const better = new Map<number, string>();
   /** Dollars, which would open a formula. */
@@ -848,8 +873,11 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
       const text = run.text.slice(from, from + g.length);
       // PDF.js takes the code of a sign without a name for a character
       const coded = g.font.codes === "OMS" && /^[!-~]$/u.test(text) && !/^[|*]$/u.test(text) && /^[^\p{ASCII}\p{M}]$/u.test(g.char);
-      if (coded || /^[\p{Cc}\p{Co}]$/u.test(text)) better.set(g.at, g.char === "∙" ? "•" : g.char);
-      else if (text === "$") dollars.push(g.at);
+      if (coded || (/^[\p{Cc}\p{Co}]$/u.test(text) && text !== g.char)) {
+        better.set(g.at, g.char === "∙" ? "•" : g.char);
+        // The other half of a private character far up in Unicode
+        if (text.length > 1) better.set(g.at + 1, "");
+      } else if (text === "$") dollars.push(g.at);
     }
   }
   const formulas = [...kept].map(([{ glyphs, rows }, formula]) => {
@@ -888,15 +916,22 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
       }
       if (at < text.length) keep(text.length);
     }
-    let n = 0;
-    for (const { formula, rect } of formulas) if (wanted.has(formula)) raw.push({ itemIndex: -1 - n, text: String.fromCodePoint(HOLD + n++), rect });
+    const held: LaidOut["held"] = new Map();
+    let code = HOLD;
+    for (const { formula, rect } of formulas) {
+      if (!wanted.has(formula)) continue;
+      while (theirs.has(String.fromCodePoint(code))) code++;
+      const text = String.fromCodePoint(code++);
+      held.set(text, formula);
+      raw.push({ itemIndex: -held.size, text, rect });
+    }
     const page = buildPageLayout(layout.page, raw, undefined, { mainRotation: layout.mainRotation, viewportSize: layout.viewportSize });
     const runOf = runFinder(layout);
     const texts = page.runs.map(({ text, itemIndex: item, sourceOffset: offset }) => {
       const own = runOf({ item, offset });
       return { text, at: own ? starts[own.runIndex] + offset - own.sourceOffset : -1 };
     });
-    return { page, texts };
+    return { page, texts, held };
   }
 
   const copy: Copier = ({ startRun, startOffset, endRun, endOffset }, options) => {
@@ -920,7 +955,8 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
       if (n < own.length) {
         const rows = formula.rows.filter((row) => row.some((e) => glyphsOf(e).some(chosen)));
         tex = null;
-        if (rows.length === 1) unclear(() => (tex = partOf(rows[0], chosen)));
+        // The number of an equation is in none of its rows
+        if (rows.length === 1 && placesOf(rows[0], chosen) === new Set(own.filter(chosen).map((g) => g.at)).size) unclear(() => (tex = partOf(rows[0], chosen)));
       }
       if (tex) wanted.set(formula, tex);
     }
@@ -931,7 +967,7 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
     const list = [...wanted.keys()];
     // While a selection grows over prose, its formulas stay the same
     if (last.by !== copy || last.list.length !== list.length || last.list.some((f, i) => f !== list[i])) Object.assign(last, { by: copy, list, ...layOut(wanted) });
-    const { page, texts } = last;
+    const { page, texts, held } = last;
     page.runs.forEach((run, i) => {
       const { text, at } = texts[i];
       if (at < 0) return;
@@ -939,32 +975,36 @@ export function copierOf(layout: PageLayout, ink: PageInk, found: PageFormulas, 
       else run.text = picked.map(([from, to]) => text.slice(Math.max(0, from - at), Math.max(0, to - at))).join("");
     });
     const end = page.runs.length - 1;
-    return place(extractSliceText(page, 0, 0, end, page.runs[end].text.length, options).text, list, wanted);
+    return place(extractSliceText(page, 0, 0, end, page.runs[end].text.length, options).text, held, wanted);
   };
   return copy;
 }
 
 /** Put the LaTeX where its placeholders are. A formula broken over two lines becomes one again. */
-function place(text: string, list: Formula[], wanted: Map<Formula, string>): string {
-  const at = (ch: string) => list[ch.codePointAt(0)! - HOLD];
+function place(text: string, held: ReadonlyMap<string, Formula>, wanted: ReadonlyMap<Formula, string>): string {
+  const at = (ch: string) => held.get(ch);
   const joined = new Map<Formula, string>(wanted);
   /** The line that a joined formula starts on. */
-  const lines = new Map(list.map((f) => [f, f.y]));
+  const lines = new Map([...held.values()].map((f) => [f, f.y]));
   let out = text;
   for (;;) {
     const pair = [...out.matchAll(/([\u{F0000}-\u{FFFFD}]) (?=([\u{F0000}-\u{FFFFD}]))/gu)].find((m) => {
       const [a, b] = [at(m[1]), at(m[2])];
-      return !a.display && !b.display && (a.opens || b.continues) && lines.get(b)! < lines.get(a)! - 0.5 * a.size;
+      return a && b && !a.display && !b.display && (a.opens || b.continues) && lines.get(b)! < lines.get(a)! - 0.5 * a.size;
     });
     if (!pair) break;
-    const [a, b] = [at(pair[1]), at(pair[2])];
+    const [a, b] = [at(pair[1])!, at(pair[2])!];
     joined.set(b, join(`${joined.get(a)} `, joined.get(b)!));
     lines.set(b, Math.max(lines.get(a)!, lines.get(b)!));
     out = out.slice(0, pair.index) + out.slice(pair.index + pair[0].length);
   }
   return out
-    .replace(/\s*([\u{F0000}-\u{FFFFD}])\s*/gu, (whole, ch: string) => (at(ch).display ? `\n\n${ch}\n\n` : whole))
-    .replace(HOLD_RE, (ch) => (at(ch).display ? `$$${joined.get(at(ch))}$$` : `$${joined.get(at(ch))}$`))
+    .replace(/\s*([\u{F0000}-\u{FFFFD}])\s*/gu, (whole, ch: string) => (at(ch)?.display ? `\n\n${ch}\n\n` : whole))
+    .replace(HOLD_RE, (ch) => {
+      const formula = at(ch);
+      const mark = formula?.display ? "$$" : "$";
+      return formula ? mark + joined.get(formula) + mark : ch;
+    })
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
 }

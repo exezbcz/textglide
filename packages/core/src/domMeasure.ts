@@ -73,10 +73,11 @@ export function measurePageFromDom(
   const doc = textLayer.ownerDocument;
   const measureRange = doc.createRange();
 
-  // Map textDiv ordinal -> source item index, skipping marked-content entries without `str`
+  // Map textDiv ordinal -> source item index, skipping marked-content entries without `str`.
+  // PDF.js has a textDiv for an item without letters too, but leaves it out of the page
   const textItemIndices: number[] | null = options.items
     ? options.items.reduce<number[]>((acc, item, idx) => {
-        if (typeof item?.str === "string") acc.push(idx);
+        if (options.textDivs ? typeof item?.str === "string" : item?.str) acc.push(idx);
         return acc;
       }, [])
     : null;

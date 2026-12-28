@@ -16,10 +16,10 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 87.9 KB | 33.8 KB |
+| textglide (attachTextglide) | 101.0 KB | 39.7 KB |
 | textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 89.8 KB | 34.5 KB |
-| textglide/latex, if you import it | 97.8 KB | 39.3 KB |
+| **textglide in total** | 102.9 KB | 40.4 KB |
+| textglide/latex, if you import it | 100.7 KB | 40.7 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -100,9 +100,9 @@ npm run bench:latex:papers -- folder --download    # 40 papers from arXiv, 70 MB
 | Papers | Formulas | Correct | Characters | Wrong |
 | --- | --: | --: | --: | --: |
 | **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,024 (8.5%) | **302 (2.5%)** |
-| Second set, after fixing what it showed | 12,010 | 10,815 (90.0%) | 996 (8.3%) | 199 (1.7%) |
+| Second set, after fixing what it showed | 12,010 | 10,819 (90.1%) | 995 (8.3%) | 196 (1.6%) |
 | First set, before anything was changed | 13,668 | 9,575 (70.1%) | 2,859 (20.9%) | 1,234 (9.0%) |
-| First set, now | 13,668 | 11,793 (86.3%) | 1,706 (12.5%) | 169 (1.2%) |
+| First set, now | 13,668 | 11,829 (86.5%) | 1,674 (12.2%) | 165 (1.2%) |
 
 **For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and correcting it gave 2.3%. Two reviews later found that the test let some wrong copies pass: a formula in the place of another one, a lost strike-through and a lost line in a matrix. All four rows are measured with the stricter test. The other rows are flattered, because the reader was improved with those papers.
 

@@ -237,3 +237,29 @@ test("one copy never stands for two formulas", () => {
   assert.deepEqual([correct, style, wrong].reduce((a, b) => a + b), 5, "five formulas were copied");
   assert.equal(wrong, 1);
 });
+
+test("prose inside of a formula is wrong, however it is written there", () => {
+  assert.equal(verdict("Here we write $x^2$ in the middle.", "Here we write $x^2 \\text{ in the}$ middle."), "wrong");
+  assert.equal(verdict("If $x > 0$ then $y > 0$.", "If $x > 0 \\text{ then } y > 0$."), "wrong", "two formulas made one");
+  assert.equal(verdict("We took 5\\% of them.", "$\\text{We took 5\\% of them.}$"), "wrong");
+  assert.equal(verdict("If $x > 0$ then $\\frac{a}{b}$ holds.", "If $x > 0 \\text{ then}$ a b holds."), "wrong", "nor does it count as a true part");
+});
+
+test("a display and a formula in a line can't change places", () => {
+  assert.equal(verdict("Let \\[x = 1\\] and $y = 2$.", "Let $x = 1$ and $$y = 2$$."), "wrong");
+  // Nor can figures of the text and one made of figures alone
+  assert.equal(verdict("We took 5\\% and\n\\[1 + 1 = 2\\]\nfollows.", "We took $$5\\%$$ and 1 + 1 = 2 follows."), "wrong");
+  assert.equal(verdict("We took 5\\% of $\\frac{a}{b}$.", "We took $$5\\%$$ of a b."), "wrong");
+  assert.equal(verdict("We took 5\\% of $\\frac{a}{b}$.", "We took 5% of a b."), "fallback");
+});
+
+test("what follows a symbol with a label is not lost", () => {
+  differ("\\underset{n}{\\overset{d}{x} + y}", "\\underset{n}{\\overset{d}{x}}");
+  differ("\\overset{a}{\\longrightarrow y}", "\\xrightarrow{a}");
+});
+
+test("an index of a letter that has one is not a longer index", () => {
+  differ("{x^2}^3", "x^{23}");
+  differ("{x_a}_b", "x_{ab}");
+  same("{x'}^2", "x'^2"); // these print the same
+});

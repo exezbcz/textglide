@@ -59,6 +59,8 @@ class FakeText extends FakeNode {
 }
 
 class FakeElement extends FakeNode {
+  nodeType = 1;
+  shadowRoot: { activeElement: FakeElement | null } | null = null;
   tagName: string;
   className: string;
   attrs = new Map<string, string>();
@@ -80,6 +82,7 @@ class FakeElement extends FakeNode {
   get parentElement() {
     return this.parentNode;
   }
+  getRootNode: () => unknown = () => this.ownerDocument;
   get firstElementChild() {
     return this.childNodes.find((c) => c instanceof FakeElement) ?? null;
   }
@@ -357,6 +360,7 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
       offsetX: 0,
       offsetY: 0,
       shiftKey: false,
+      timeStamp: clock,
       ...init,
     });
 
@@ -374,6 +378,8 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
     addPage,
     key: (key: string, mods: Record<string, boolean> = {}) =>
       dispatch(scroller, "keydown", { key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...mods }),
+    /** How many timers are waiting. */
+    waiting: () => timers.size,
     advance: (ms: number) => {
       clock += ms;
       for (const [id, t] of [...timers]) if (t.at <= clock && timers.delete(id)) t.fn();
@@ -645,18 +651,18 @@ test("Shift+Down keeps the column between presses and scrolls the caret into vie
 
 // --- 7. Vector ink cache ---
 
-test("a provisional ink mask is probed again and a settled one is reused", () => {
+/** A page of six lines with a bracket just left of the first, whose canvas stays blank until `painted` is set. */
+const paintedLate = () => {
   const W = PAGE.width;
-  let painted = false;
-  let reads = 0;
+  const page = { painted: false, reads: 0 };
   (globalThis as any).OffscreenCanvas = class {
     getContext() {
       return {
         drawImage() {},
         getImageData: (_x: number, _y: number, w: number, h: number) => {
-          reads++;
+          page.reads++;
           const data = new Uint8ClampedArray(w * h * 4).fill(255);
-          if (painted) {
+          if (page.painted) {
             const ink = (x0: number, x1: number, y0: number, y1: number) => {
               for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.fill(0, (y * W + x) * 4, (y * W + x) * 4 + 3);
             };
@@ -669,6 +675,12 @@ test("a provisional ink mask is probed again and a settled one is reused", () =>
       };
     }
   };
+  return page;
+};
+
+test("a provisional ink mask is probed again and a settled one is reused", () => {
+  const W = PAGE.width;
+  const page = paintedLate();
   const h = createHarness({ probeVectorInk: true });
   h.addPage(1, body("a"), { canvas: { width: W, height: PAGE.height } });
   const select = () => {
@@ -676,14 +688,83 @@ test("a provisional ink mask is probed again and a settled one is reused", () =>
     return Math.min(...h.selection.getSelection()!.pages[0].rects.map((r) => r.x)) * W;
   };
   assert.ok(Math.abs(select() - 60) < 1, "blank canvas adds nothing");
-  painted = true;
+  page.painted = true;
   h.advance(3000);
   assert.ok(select() < 55, "bracket found after the page finished painting");
-  const settled = reads;
+  const settled = page.reads;
   h.advance(3000);
   select();
-  assert.equal(reads, settled);
+  assert.equal(page.reads, settled);
   h.destroy();
+  delete (globalThis as any).OffscreenCanvas;
+});
+
+test("the highlight grows once the page is painted, with nothing moving any more", () => {
+  for (const after of [50, 1500, 10_000, 60_000]) {
+    const page = paintedLate();
+    let changes = 0;
+    const h = createHarness({ probeVectorInk: true, onChange: () => void changes++ });
+    h.addPage(1, body("a"), { canvas: { width: PAGE.width, height: PAGE.height } });
+    h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 9));
+    const left = () => Math.min(...h.selection.getSelection()!.pages[0].rects.map((r) => r.x)) * PAGE.width;
+    const text = h.selection.getSelection()!.text;
+    const pass = (ms: number) => {
+      for (let t = 0; t < ms; t += 10) h.advance(10);
+    };
+    pass(after);
+    assert.ok(Math.abs(left() - 60) < 1, "a blank canvas adds nothing");
+    assert.equal(changes, 1, "and nothing is told as long as it stays the same");
+    page.painted = true;
+    pass(after + 500);
+    assert.ok(left() < 55, `painted after ${after} ms`);
+    assert.equal(changes, 2, "whoever draws the rects is told once");
+    assert.equal(h.selection.getSelection()!.text, text);
+    const { reads } = page;
+    h.advance(600_000);
+    assert.equal(page.reads, reads, "a finished page is not read again");
+    h.destroy();
+  }
+  delete (globalThis as any).OffscreenCanvas;
+});
+
+test("no timer goes on for a page on its side, whose highlight is never widened", () => {
+  const page = paintedLate();
+  const h = createHarness({ probeVectorInk: true });
+  const p = h.addPage(1, body("a"), { canvas: { width: PAGE.width, height: PAGE.height } });
+  p.textLayer.dataset.mainRotation = "90";
+  p.register();
+  h.drag(p.textLayer, [80, 67], [110, 87]);
+  assert.ok(h.selection.getSelection());
+  assert.equal(page.reads, 1, "the press reads the page");
+  for (let t = 0; t < 1000; t += 10) h.advance(10);
+  assert.equal(h.waiting(), 0);
+  h.destroy();
+  delete (globalThis as any).OffscreenCanvas;
+});
+
+test("a page without ink is read ever more rarely, and not at all without a selection", () => {
+  const page = paintedLate();
+  const h = createHarness({ probeVectorInk: true });
+  h.addPage(1, body("a"), { canvas: { width: PAGE.width, height: PAGE.height } });
+  const select = () => h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 9));
+  select();
+  for (let i = 0; i < 3600; i++) h.advance(1000);
+  assert.ok(page.reads > 8 && page.reads <= 16, `${page.reads} readbacks in an hour`);
+  h.destroy();
+  for (const stop of ["clear", "reset", "destroy"] as const) {
+    const h = createHarness({ probeVectorInk: true });
+    h.addPage(1, body("a"), { canvas: { width: PAGE.width, height: PAGE.height } });
+    for (let end = 2; end < 20; end++) {
+      h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", end));
+    }
+    assert.equal(h.waiting(), 1, "one timer, however often the selection changes");
+    h.selection[stop]();
+    assert.equal(h.waiting(), 0, `none after ${stop}()`);
+    const { reads } = page;
+    h.advance(600_000);
+    assert.equal(page.reads, reads);
+    h.destroy();
+  }
   delete (globalThis as any).OffscreenCanvas;
 });
 
@@ -1278,4 +1359,400 @@ test("closing a long document with all of it selected looks at each page a few t
     PageRegistry.prototype.trim = trim;
     h.destroy();
   }
+});
+
+test("a viewer inside of a frame works, though its elements belong to another window", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const [field, button] = [new FakeElement("input"), new FakeElement("button")];
+  p.pageElement.append(field, button);
+  const { Node, Element } = globalThis;
+  Object.assign(globalThis, { Node: class {}, Element: class {} });
+  try {
+    h.drag(p.textLayer, [60, 67], [150, 67]);
+    assert.ok(h.selection.getSelection());
+    for (const theirs of [field, button]) assert.equal(h.pointer("pointerdown", theirs, 80, 67).defaultPrevented, false);
+    assert.equal(h.dispatch(field, "dragstart").defaultPrevented, false);
+    field.focus();
+    assert.equal(copyAt(h, field).text, undefined);
+  } finally {
+    Object.assign(globalThis, { Node, Element });
+  }
+  h.destroy();
+});
+
+test("a field inside of a web component copies its own text", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  // From outside, the component itself is what is focused and what the event comes from
+  const component = new FakeElement("my-field");
+  h.doc.body.append(component);
+  component.shadowRoot = { activeElement: new FakeElement("input") };
+  component.focus();
+  assert.equal(copyAt(h, component).text, undefined);
+  const { writes } = h.native;
+  p.register();
+  assert.equal(h.native.writes, writes, "nor does a page that is rendered again take its selection away");
+  component.shadowRoot = { activeElement: new FakeElement("button") };
+  assert.equal(copyAt(h, component).text, "a body");
+  h.destroy();
+});
+
+test("the keyboard works in a viewer that is a part of a web component", () => {
+  const h = createHarness();
+  h.addPage(1, body("a"));
+  const component = new FakeElement("my-viewer");
+  component.shadowRoot = { activeElement: h.scroller };
+  h.doc.body.append(component);
+  component.focus();
+  h.key("a", { metaKey: true });
+  assert.match(h.selection.getSelection()?.text ?? "", /line number 0[\s\S]*line number 5/u);
+  h.selection.clear();
+  // A closed one tells the document nothing, but the viewer stands inside of it
+  component.shadowRoot = null;
+  h.scroller.getRootNode = () => ({ activeElement: h.scroller });
+  h.key("a", { metaKey: true });
+  assert.match(h.selection.getSelection()?.text ?? "", /line number 0[\s\S]*line number 5/u, "closed");
+  h.destroy();
+});
+
+test("the keyboard works when a web component inside of the viewer has the focus", () => {
+  const h = createHarness();
+  h.addPage(1, body("a"));
+  const component = new FakeElement("my-button");
+  component.shadowRoot = { activeElement: new FakeElement("button") };
+  h.scroller.append(component);
+  component.focus();
+  h.key("a", { metaKey: true });
+  assert.match(h.selection.getSelection()?.text ?? "", /line number 0[\s\S]*line number 5/u);
+  h.destroy();
+});
+
+test("a new selection on a page without its text in the browser replaces the one somewhere else", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const { element, node } = note(h.doc.body, "text of the host");
+  const [from, to] = [h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6)];
+  // PDF.js draws the text of a page anew when a search marks its matches
+  for (const span of [...p.textLayer.childNodes]) (span as FakeElement).remove();
+  h.native.setBaseAndExtent(node, 0, node, 4);
+  h.selection.setSelection(from, to);
+  assert.equal(copyAt(h, element).text, "a body");
+  h.destroy();
+});
+
+test("a selection on a page without its text in the browser is not undone by the one before it", () => {
+  const h = createHarness();
+  h.addPage(1, body("a"));
+  const p = h.addPage(2, body("b"));
+  const [from, to] = [h.caret(2, "b body text line number 0", 0), h.caret(2, "b body text line number 0", 6)];
+  for (const span of [...p.textLayer.childNodes]) (span as FakeElement).remove();
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  h.selection.setSelection(from, to);
+  // The browser tells of the first one only now
+  h.dispatch(h.doc, "selectionchange");
+  assert.equal(h.selection.getSelection()?.text, "b body");
+  h.destroy();
+});
+
+test("a drag made by a script that says nothing of buttons selects", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const plain = { pointerType: "", buttons: 0 };
+  h.pointer("pointerdown", p.textLayer, 60, 67, plain);
+  h.pointer("pointermove", p.textLayer, 150, 67, plain);
+  h.frame();
+  h.pointer("pointerup", p.textLayer, 150, 67, plain);
+  assert.ok(h.selection.getSelection()?.text);
+  h.destroy();
+});
+
+test("the other end and the button of a pen leave the selection alone", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const pen = { pointerType: "pen" };
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  for (const [button, buttons] of [[2, 2], [5, 32]]) {
+    assert.equal(h.pointer("pointerdown", p.textLayer, 100, 107, { ...pen, button, buttons }).defaultPrevented, false);
+    h.pointer("pointerup", p.textLayer, 100, 107, { ...pen, button });
+    assert.equal(h.selection.getSelection()?.text, "a body");
+  }
+  h.destroy();
+});
+
+test("a pen that was lifted somewhere else stops selecting", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const pen = { pointerType: "pen" };
+  h.pointer("pointerdown", p.textLayer, 60, 67, pen);
+  h.pointer("pointermove", p.textLayer, 150, 67, pen);
+  h.frame();
+  const { text } = h.selection.getSelection()!;
+  // It only hovers now
+  h.pointer("pointermove", p.textLayer, 150, 127, { ...pen, button: -1, buttons: 0 });
+  h.frame();
+  assert.equal(h.selection.getSelection()!.text, text);
+  assert.equal(h.log.complete.length, 1);
+  h.destroy();
+});
+
+test("scrolling with a finger between two pages keeps the selection, and a tap there ends it", () => {
+  const h = createHarness();
+  h.addPage(1, body("a"));
+  const touch = { pointerType: "touch", pointerId: 7 };
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  h.pointer("pointerdown", h.scroller, 100, 300, touch);
+  h.pointer("pointerup", h.scroller, 100, 340, touch);
+  assert.ok(h.selection.getSelection());
+  h.pointer("pointerdown", h.scroller, 100, 300, touch);
+  h.pointer("pointerup", h.scroller, 100, 300, touch);
+  assert.equal(h.selection.getSelection(), null);
+  h.destroy();
+});
+
+test("a double click counts from when the button was pressed, not from when a busy page heard of it", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const press = (timeStamp: number) => {
+    h.pointer("pointerdown", p.textLayer, 80, 67, { timeStamp });
+    h.pointer("pointerup", p.textLayer, 80, 67, { timeStamp });
+  };
+  const start = clock;
+  press(start);
+  h.advance(700);
+  press(start + 150);
+  assert.equal(h.selection.getSelection()?.text, "body");
+  // Two slow clicks that a busy page hears of at the same time are no double click
+  h.advance(5000);
+  press(clock - 900);
+  press(clock);
+  assert.equal(h.selection.getSelection(), null);
+  h.destroy();
+});
+
+test("a tap that a busy page hears of late still ends the selection", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const touch = { pointerType: "touch", pointerId: 7 };
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  const timeStamp = clock;
+  h.pointer("pointerdown", p.textLayer, 100, 300, { ...touch, timeStamp });
+  h.advance(900);
+  h.pointer("pointerup", p.textLayer, 100, 300, { ...touch, timeStamp: timeStamp + 80 });
+  assert.equal(h.selection.getSelection(), null);
+  h.destroy();
+});
+
+test("Control+click on a Mac opens the menu of the selection and leaves it alone", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  for (const [x, y] of [[70, 67], [500, 700]]) {
+    assert.equal(h.pointer("pointerdown", p.textLayer, x, y, { ctrlKey: true }).defaultPrevented, false);
+    assert.equal(h.pointer("mousedown", p.textLayer, x, y, { ctrlKey: true }).defaultPrevented, false);
+    h.dispatch(p.textLayer, "contextmenu");
+    assert.equal(h.selection.getSelection()?.text, "a body");
+  }
+  // Elsewhere it is a click like any other
+  h.view.navigator.platform = "Win32";
+  h.pointer("pointerdown", p.textLayer, 500, 700, { ctrlKey: true });
+  assert.equal(h.selection.getSelection(), null);
+  h.destroy();
+});
+
+test("Shift+click inside of a selection on a Mac moves the end that is nearer, also within one line", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const line = "a body text line number 0";
+  const shiftClick = (offset: number, row = 0) => {
+    h.selection.setSelection(h.caret(1, line, 2), h.caret(1, row ? `a body text line number ${row}` : line, 22));
+    const at: [number, number] = [60 + offset * 6, 67];
+    h.pointer("pointerdown", p.textLayer, ...at, { shiftKey: true });
+    h.pointer("pointerup", p.textLayer, ...at, { shiftKey: true });
+    const { start, end } = h.selection.getSelection()!;
+    return [start.offset, end.offset];
+  };
+  assert.deepEqual(shiftClick(18), [2, 18]);
+  assert.deepEqual(shiftClick(22), [2, 22], "at the end itself nothing changes");
+  assert.deepEqual(shiftClick(6), [6, 22]);
+  assert.deepEqual(shiftClick(20, 1), [20, 22], "the start is nearer than the end one line below");
+  h.destroy();
+});
+
+test("pages that arrive for select all leave a selection or a field somewhere else alone", async () => {
+  for (const where of ["text", "field"]) {
+    const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => (await settle(), headless(page)) });
+    h.addPage(1, body("a"));
+    h.selection.selectAll();
+    const { element, node } = note(h.doc.body, "text of the host");
+    if (where === "field") element.isContentEditable = true;
+    element.focus();
+    h.native.setBaseAndExtent(node, 0, node, where === "field" ? 0 : 4);
+    h.dispatch(h.doc, "selectionchange");
+    for (let i = 0; i < 6; i++) await settle();
+    assert.ok(h.native.anchorNode === node, where);
+    assert.equal(copyAt(h, element).text, undefined);
+    assert.equal(h.selection.getSelection()!.end.page, 3, "the document is still selected as a whole");
+    assert.equal(h.log.complete.length, 1);
+    h.destroy();
+  }
+});
+
+/** A second viewer beside the one of the harness. Its pages are not on screen, so the browser has nothing to select there. */
+function viewerBeside(h: ReturnType<typeof createHarness>, late?: Promise<void>) {
+  const other = new FakeElement("div") as any;
+  h.doc.body.append(other);
+  Object.assign(other, { clientWidth: 600, clientHeight: 800, scrollLeft: 0, scrollTop: 0 });
+  return createPdfSelection({ scroller: other, renderOverlay: false, probeVectorInk: false, pageCount: 2, loadPageLayout: async (page) => (await late, headless(page)) });
+}
+
+test("a viewer that has the focus copies nothing once another one has the newest selection", async () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const second = viewerBeside(h);
+  h.pointer("pointerdown", p.textLayer, 60, 67);
+  h.pointer("pointermove", p.textLayer, 96, 67);
+  h.frame();
+  h.pointer("pointerup", p.textLayer, 96, 67);
+  assert.equal(copyAt(h, h.doc.activeElement).text, "a body");
+  second.selectAll();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.equal(copyAt(h, h.doc.activeElement).text, second.getSelection()!.text);
+  second.destroy();
+  h.destroy();
+});
+
+test("pages that arrive for select all don't take the selection back from another viewer", async () => {
+  let arrive = () => {};
+  const late = new Promise<void>((done) => (arrive = done));
+  const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => (await late, headless(page)) });
+  h.addPage(1, body("a"));
+  h.selection.selectAll();
+  const second = viewerBeside(h);
+  second.selectAll();
+  for (let i = 0; i < 6; i++) await settle();
+  arrive();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.equal(h.selection.getSelection()!.end.page, 3, "the document is still selected as a whole");
+  assert.equal(copyAt(h, h.doc.body).text, second.getSelection()!.text);
+  second.destroy();
+  h.destroy();
+});
+
+test("a viewer that had to wait does not take the user out of a field, even if another viewer had the selection before", async () => {
+  for (const leaves of [false, true]) {
+    let arrive = () => {};
+    const late = new Promise<void>((done) => (arrive = done));
+    const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => (await late, headless(page)) });
+    const second = viewerBeside(h);
+    second.selectAll();
+    for (let i = 0; i < 6; i++) await settle();
+    // None of its pages is on screen yet, so there is nothing to select before they arrive
+    h.selection.selectAll();
+    const { element, node } = note(h.doc.body, "text of the host");
+    if (leaves) {
+      element.isContentEditable = true;
+      element.focus();
+      h.native.setBaseAndExtent(node, 0, node, 4);
+    }
+    arrive();
+    for (let i = 0; i < 6; i++) await settle();
+    assert.equal(h.selection.getSelection()!.end.page, 3);
+    assert.equal(h.native.anchorNode === node, leaves);
+    assert.equal(copyAt(h, h.doc.body).text, leaves ? undefined : h.selection.getSelection()!.text);
+    second.destroy();
+    h.destroy();
+  }
+});
+
+test("a viewer that had to wait does not replace what was selected in another one in the meantime", async () => {
+  let arrive = () => {};
+  const late = new Promise<void>((done) => (arrive = done));
+  const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => (await late, headless(page)) });
+  const p = h.addPage(1, body("a"));
+  const second = viewerBeside(h, late);
+  h.drag(p.textLayer, [60, 67], [150, 67]);
+  second.selectAll();
+  h.drag(p.textLayer, [60, 67], [96, 67]);
+  arrive();
+  for (let i = 0; i < 8; i++) await settle();
+  assert.equal(h.selection.getSelection()!.text, "a body");
+  assert.equal(copyAt(h, h.doc.body).text, "a body");
+  second.destroy();
+  h.destroy();
+});
+
+test("the other pages that were read tell which hyphens belong to a word", async () => {
+  const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => headless(page, "Risks of third-party software and of learning.") });
+  h.addPage(1, [{ text: "They buy from third-", x: 60, y: 60 }, { text: "party vendors while learn-", x: 60, y: 80 }, { text: "ing how.", x: 60, y: 100 }]);
+  h.selection.selectAll();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.match(copyAt(h, h.doc.body).text!, /They buy from third-party vendors while learning how\./u);
+  h.destroy();
+});
+
+test("reading the raw text first does not settle the hyphens of the text", async () => {
+  const h = createHarness();
+  h.addPage(1, [{ text: "They buy from third-", x: 60, y: 60 }, { text: "party vendors.", x: 60, y: 80 }]);
+  h.selection.selectAll();
+  await settle();
+  const selection = h.selection.getSelection()!;
+  assert.match(selection.rawText, /third-\s*party/u);
+  h.addPage(2, [{ text: "Some third-party data.", x: 60, y: 60 }]);
+  assert.equal(selection.text, "They buy from third-party vendors.");
+  h.destroy();
+});
+
+test("a selection the host kept knows nothing of the words of the next document", async () => {
+  const h = createHarness();
+  h.addPage(1, [{ text: "They buy from third-", x: 60, y: 60 }, { text: "party vendors.", x: 60, y: 80 }]);
+  h.selection.selectAll();
+  await settle();
+  const kept = h.selection.getSelection()!;
+  h.selection.reset();
+  h.addPage(2, [{ text: "Some third-party data.", x: 60, y: 60 }]);
+  assert.equal(kept.text, "They buy from thirdparty vendors.");
+  h.selection.selectAll();
+  await settle();
+  assert.match(h.selection.getSelection()!.text, /Some third-party data/u);
+  h.destroy();
+});
+
+test("the end of the document that arrives late scrolls nothing when the user is in a field by then", async () => {
+  for (const leaves of [false, true]) {
+    let arrive = () => {};
+    const late = new Promise<void>((done) => (arrive = done));
+    const h = createHarness({ pageCount: 3, loadPageLayout: async (page) => (await late, headless(page)) }, { maxScroll: 5000 });
+    const p = h.addPage(1, body("a"));
+    h.pointer("pointerdown", p.textLayer, 60, 67);
+    h.pointer("pointerup", p.textLayer, 60, 67);
+    h.dispatch(h.scroller, "keydown", { key: "ArrowDown", metaKey: true, shiftKey: true });
+    const { element } = note(h.doc.body, "text of the host");
+    if (leaves) {
+      element.isContentEditable = true;
+      element.focus();
+    }
+    arrive();
+    for (let i = 0; i < 6; i++) await settle();
+    assert.equal(h.selection.getSelection()!.end.page, 3);
+    assert.equal(h.scroller.scrollTop, leaves ? 0 : 5000);
+    h.destroy();
+  }
+});
+
+test("of two viewers on one page, the one with the newest selection copies", async () => {
+  const h = createHarness();
+  h.addPage(1, body("a"));
+  const second = viewerBeside(h);
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  second.selectAll();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.match(second.getSelection()!.text, /page 1 text[\s\S]*page 2 text/);
+  assert.equal(h.scroller.attrs.has("data-textglide-owning"), false);
+  assert.equal(copyAt(h, h.doc.body).text, second.getSelection()!.text);
+  h.selection.setSelection(h.caret(1, "a body text line number 0", 0), h.caret(1, "a body text line number 0", 6));
+  second.destroy();
+  assert.equal(copyAt(h, h.doc.body).text, "a body", "a viewer that closes takes nothing from another one");
+  h.destroy();
 });

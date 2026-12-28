@@ -21,7 +21,7 @@ export function find(layout, text, { after = false, nth = 0 } = {}) {
 }
 
 /** Everything on a page, or the part between two places. */
-export async function copyPage(pdf, pageNumber, { latex = false, report, layout, from, to, writer } = {}) {
+export async function copyPage(pdf, pageNumber, { latex = false, report, layout, from, to, writer, options = {} } = {}) {
   layout ??= await layoutOf(pdf, pageNumber);
   const last = layout.runs.length - 1;
   if (last < 0) return "";
@@ -31,10 +31,10 @@ export async function copyPage(pdf, pageNumber, { latex = false, report, layout,
     endRun: to?.run ?? last,
     endOffset: to?.offset ?? layout.runs[last].text.length,
   };
-  const plain = () => extractSliceText(layout, range.startRun, range.startOffset, range.endRun, range.endOffset).text;
+  const plain = () => extractSliceText(layout, range.startRun, range.startOffset, range.endRun, range.endOffset, options).text;
   if (!latex) return plain();
   if (!writer) await (writer = latexCopy({ getPage: (n) => pdf.getPage(n), onPage: report })).prepare([layout]);
-  return writer.write(layout, range, {}) ?? plain();
+  return writer.write(layout, range, options) ?? plain();
 }
 
 /** The body of a .tex file, and the text copied from all pages of the PDF beside it. */
@@ -51,7 +51,9 @@ export async function copyPdf(file, { latex = true } = {}) {
   for (let n = 1; n <= pdf.numPages; n++) layouts.push(await layoutOf(pdf, n));
   const writer = latex && latexCopy({ getPage: (n) => pdf.getPage(n), maxPages: pdf.numPages });
   if (writer) await writer.prepare(layouts);
-  for (const layout of layouts) pages.push(await copyPage(pdf, layout.page, { latex, layout, writer }));
+  // Like the viewer, which knows every page of the selection
+  const options = { pages: layouts };
+  for (const layout of layouts) pages.push(await copyPage(pdf, layout.page, { latex, layout, writer, options }));
   await pdf.loadingTask.destroy();
-  return { copied: joinMultiPageText(pages), pages: pages.length };
+  return { copied: joinMultiPageText(pages, options), pages: pages.length };
 }

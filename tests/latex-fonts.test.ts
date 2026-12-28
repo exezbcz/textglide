@@ -379,3 +379,173 @@ test("a very long row below a sum takes no time", async () => {
   await copied([["CMEX10", 0x58, "∑", 300, 109, 14.4], ...row, italic("x", 316, 100, 5.7), ["CMR10", 0x3d, "=", 325, 100, 7.8], digit("0", 336, 100)]);
   assert.ok(performance.now() - start < 2500, `took ${Math.round(performance.now() - start)} ms`);
 });
+
+test("small letters with nothing to hang on are given up, not read for ever", async () => {
+  const text = await copied([["CMEX10", 0x00, "(", 100, 117.4, 10, 30], italic("x", 112, 95.9, 5.7), italic("y", 120, 98, 4.9)], [[100, 125, 120]]);
+  assert.match(text, /x\s?y/u);
+});
+
+test("the index of a root can be wider than its sign", async () => {
+  const small = (ch: string, x: number, width: number): Letter => (ch === "n" ? ["CMMI5", 0x6e, ch, x, 105.2, width, 5] : ["CMR5", ch.charCodeAt(0), ch, x, 105.2, width, 5]);
+  const root = (x: number): Letter[] => [small("n", x - 4.8, 3.3), small("+", x - 1.5, 4.3), small("1", x + 2.8, 2.8), ["CMSY10", 0x70, "√", x, 108.4, 8.3], italic("a", x + 8.3, 100, 5.3)];
+  const line = (x: number): Array<[number, number, number]> => [[x + 8.3, x + 13.6, 108.6]];
+  assert.match(await copied([italic("x", 86.5, 100, 5.7), ...root(99.8)], line(99.8)), /x ?\\sqrt\[n ?\+ ?1\]\{a\}/u);
+  // TeX leaves room after a letter that leans over: V, F, T
+  const leaning: Letter[] = [italic("x", 80, 100, 5.7), ["CMMI5", 0x56, "V", 88.48, 105.2, 3.4, 5], small("+", 92.99, 4.3), small("1", 97.29, 2.8), ["CMSY10", 0x70, "√", 94.53, 108.4, 8.33], italic("a", 102.86, 100, 5.3)];
+  assert.match(await copied(leaning, [[102.86, 108.16, 108.6]]), /x ?\\sqrt\[V ?\+ ?1\]\{a\}/u);
+  // A power right before the root is not a part of its index
+  const power: Letter[] = [italic("x", 80, 100, 5.7), digit("2", 85.7, 103.6, 7), small("n", 92.5, 3.3), ["CMSY10", 0x70, "√", 90.2, 108.4, 8.3], italic("a", 98.5, 100, 5.3)];
+  assert.match(await copied(power, [[98.5, 103.8, 108.6]]), /x\^2 ?\\sqrt\[n\]\{a\}/u);
+});
+
+test("brackets inside of (mod …) do not end it", async () => {
+  const sign = (ch: string, x: number, width = 5): Letter => ["CMR10", ch.charCodeAt(0), ch, x, 100, width];
+  const start: Letter[] = [italic("a", 50, 100, 5.3), ["CMSY10", 0x11, "≡", 58, 100, 7.8], italic("b", 69, 100, 4.3), sign("(", 83, 3.9), sign("m", 86.9, 8.3), sign("o", 95.2), sign("d", 100.2, 5.6)];
+  const inside: Letter[] = [sign("(", 109.1, 3.9), italic("m", 113, 100, 8.8), sign("+", 124, 7.8), sign("1", 134), sign(")", 139, 3.9), italic("n", 142.9, 100, 6), sign(")", 148.9, 3.9)];
+  assert.match(await copied([...start, ...inside]), /\\pmod\{\(m \+ 1\)n\}/u);
+});
+
+test("a power or an index right after a brace with a label", async () => {
+  const letters = Array.from({ length: 10 }, (_, i): Letter => italic("abc"[i % 3], 100 + 5 * i, 100, 5));
+  const brace = (codes: number[], y: number) => codes.map((code, i): Letter => ["CMEX10", code, "z", 100 + 12.5 * i, y, 12.5]);
+  const rest: Letter[] = [["CMR10", 0x3d, "=", 160, 100, 7.8], digit("0", 172, 100)];
+  const over = await copied([...letters, ...brace([0x7a, 0x7d, 0x7c, 0x7b], 111), italic("n", 123, 117, 4, 7), digit("2", 150.5, 104, 7), ...rest]);
+  assert.match(over, /\{\\overbrace\{abcabcabca\}\^\{n\}\}\^2 = 0/u);
+  const under = await copied([...letters, ...brace([0x7c, 0x7b, 0x7a, 0x7d], 97), italic("n", 123, 86, 4, 7), italic("k", 150.5, 98.5, 4, 7), ...rest]);
+  assert.match(under, /\{\\underbrace\{abcabcabca\}_\{n\}\}_k = 0/u);
+});
+
+test("a part of a formula never leaves out a sign that is selected", async () => {
+  const { layout, copy } = await written([["CMSY10", 0x70, "√", 80, 108.4, 8.3], italic("x", 88.3, 100, 5.7), ["CMR10", 0x2b, "+", 96.2, 100, 7.8], italic("y", 106.2, 100, 4.9), ["CMR10", 0x3d, "=", 114, 100, 7.8], italic("z", 125, 100, 4.7)], [[88.3, 111.1, 108.6]]);
+  const at = (text: string) => layout.runs.findIndex((run) => run.text === text);
+  const part = (from: string, to: string) => copy({ startRun: at(from), startOffset: 0, endRun: at(to), endOffset: 1 });
+  assert.equal(part("√", "x"), "√x", "a root that is cut has no LaTeX");
+  assert.equal(part("√", "y"), "$$\\sqrt{x + y}$$");
+  assert.equal(part("x", "y"), "$$x + y$$");
+  const number = [..."(1.2)"].map((ch, i): Letter => ["CMR10", ch.charCodeAt(0), ch, 100 + 4.5 * i, 100, 4.5]);
+  const display = await written([...[130, 117, 83, 70].flatMap((y) => word("wordswordswordswordswordswords", 100, y)), ...number, ...equation(126.5)]);
+  const [from, to] = [display.layout.runs.findIndex((run) => run.text === "("), display.layout.runs.findIndex((run) => run.text === "=")];
+  assert.doesNotMatch(display.copy({ startRun: from, startOffset: 0, endRun: to, endOffset: 1 }), /\$|^x/u, "the number of an equation that is cut stays too");
+});
+
+test("signs that a document keeps for itself are not taken for formulas", async () => {
+  const icon = (char: string): Letter[] => [...word("see", 100), ["Icons", 1, char, 118, 100, 8], ...word("if", 130), ...equation(145)];
+  for (const char of ["\u{F0000}", "\u{F0001}", "\u{FFFFD}"]) assert.equal(await copied(icon(char)), `see ${char} if $x = y$`);
+});
+
+test("a font that is chosen together with other settings is asked for too", async () => {
+  const other: Array<[number, unknown[]]> = [[31, []], [9, [[["Font", ["CMSY10", 10]]]]], [44, [[{ originalCharCode: 0x21, unicode: "!", width: 1000 }]]], [32, []]];
+  assert.deepEqual((await readInk(page([["CMMI10", 0x78, "x"]], other))).glyphs.map((g) => g.char), ["x", "→"]);
+});
+
+test("thousands of tiny letters made up to stall the reader don't", async () => {
+  const { cpuUsage } = process;
+  const took = async (letters: Letter[], lines: Array<[number, number, number]> = []) => {
+    const start = cpuUsage();
+    await copied(letters, lines);
+    const { user, system } = cpuUsage(start);
+    return (user + system) / 1000;
+  };
+  const stairs = Array.from({ length: 1600 }, (_, i): Letter => italic("x", 60 + (400 / 1600) * (1599 - i), 100.7 + 0.24 * (1599 - i), 0.15, 0.5));
+  const steps = await took([italic("X", 52, 100.5, 1, 1), ...stairs], [[50, 550, 100]]);
+  let x = 50;
+  const put = (ch: string, gap: number): Letter => ["CMR10", ch.charCodeAt(0), ch, (x += 0.1 + gap), 100, 0.1, 0.2];
+  const nested = [..."(".repeat(800), "1", ...")".repeat(800)].map((ch) => put(ch, 0.01)).concat(Array.from({ length: 800 }, () => put("1", 0.03)));
+  const brackets = await took([...nested, italic("x", x + 0.1, 100, 0.1, 0.2)]);
+  assert.ok(steps < 1500 && brackets < 1500, `${Math.round(steps)} ms and ${Math.round(brackets)} ms`);
+});
+
+/** A text of a font whose letters are all this wide. */
+const typed = (text: string, x: number, width: number, font = "Courier", y = 100): Letter[] => [...text].flatMap((ch, i): Letter[] => (ch === " " ? [] : [[font, ch.charCodeAt(0), ch, x + width * i, y, width]]));
+
+test("signs beside a letter of the text are no accents of it", async () => {
+  assert.equal(await copied([...typed("x^2", 100, 6), ...word("if", 124), ...equation(140)]), "x^2 if $x = y$");
+  assert.equal(await copied([...typed("a~b", 100, 6), ...word("if", 124), ...equation(140)]), "a~b if $x = y$");
+  assert.equal(await copied([...typed("`x`", 100, 3.4, "NimbusRomNo9L-Regu"), ...word("if", 124), ...equation(140)]), "`x` if $x = y$");
+  // Where an accent stands, the same sign is one: KaTeX has no other
+  assert.equal(await copied([italic("x", 100, 100, 5.7), ["KaTeX_Main-Regular", 0x5e, "^", 100.6, 100, 5], ["CMR10", 0x3d, "=", 108.5, 100, 7.8], italic("y", 119, 100, 4.9)]), "$$\\hat{x} = y$$");
+});
+
+test("three dots of the text are no formula", async () => {
+  assert.equal(await copied([...typed("f(...args)", 60, 6), ...word("if", 124), ...equation(140)]), "f(...args) if $x = y$");
+  // In a formula they are a part of it, whatever their font
+  const comma = (x: number): Letter => ["CMMI10", 0x3b, ",", x, 100, 2.8];
+  assert.match(await copied([...word("let", 70), italic("x", 90, 100, 5.7), comma(95.7), ...typed("...", 100.2, 4.4, "CMR10"), comma(114), italic("y", 118.5, 100, 4.9), ["CMSY10", 0x32, "∈", 126, 100, 6.7], italic("A", 135.5, 100, 7.5), ...word("be", 148)]), /let \$x, \\dots, y \\in A\$ be/u);
+  // Numbers alone are none either
+  const after = (...letters: Letter[]) => copied([...word("if", 60), ...equation(72), ...letters]);
+  assert.equal(await after(...word("in", 110), ...typed("1990", 122, 5, "CMR10"), ["Helvetica", 0x85, "…", 146, 100, 10]), "if $x = y$ in 1990 …");
+  assert.equal(await after(...word("on", 110), ...typed("10 … 20", 122, 5, "CMR10")), "if $x = y$ on 10 … 20");
+  assert.equal(await after(...word("run", 110), ...typed("[1, 2, ...]", 130, 6)), "if $x = y$ run [1, 2, ...]");
+  assert.equal(await after(...word("run", 110), ...typed("1...10", 130, 6)), "if $x = y$ run 1...10");
+  // Unless they belong to a formula
+  assert.match(await copied([...word("for", 60), italic("n", 78, 100, 6), ["CMR10", 0x3d, "=", 86.8, 100, 7.8], digit("1", 97.4, 100), comma(102.4), ...typed("...", 106.9, 4.4, "CMR10"), comma(120.1), digit("9", 124.6, 100), ...word("we", 135)]), /for \$n = 1, \\dots, 9\$ we/u);
+});
+
+test("a word or number of the text with a line under it is no formula", async () => {
+  assert.equal(await copied([...word("see", 70), ...word("here", 90), ...word("if", 116), ...equation(132)], [[90, 110, 98.4]]), "see here if $x = y$");
+  assert.equal(await copied([...word("got", 70), ...word("94.2", 90), ...word("if", 116), ...equation(132)], [[90, 110, 98.4]]), "got 94.2 if $x = y$");
+  assert.equal(await copied([...word("see", 70), ...word("here", 90), ["CMR7", 0x31, "1", 110, 103.6, 4, 7], ...word("if", 118), ...equation(132)], [[90, 110, 98.4]]), "see here1 if $x = y$", "nor with the mark of a footnote");
+  assert.match(await copied([...word("so", 70), ...equation(90), ...word("if", 122)], [[90, 95.7, 98.4]]), /so \$\\underline\{x\} = y\$ if/u, "a letter of a formula keeps it");
+  assert.equal(await copied([...word("for", 70), ["CMBX10", 0x75, "u", 90, 100, 6.4], ...word("we", 104)], [[90, 96.4, 98.4]]), "for $\\underline{\\mathbf{u}}$ we", "and so does a bold one, whose font is one of the text");
+});
+
+/** Cases with a letter and a condition in every row, this far apart. Every row ends at 150, but for the ones with something after them. */
+const cases = (rows: string[], step = 14.4): Letter[] => {
+  const top = 100 + (step * (rows.length - 1)) / 2;
+  const height = step * rows.length + 4;
+  const open: Letter[] = [italic("f", 78, 100, 4.9), ["CMR10", 0x3d, "=", 88, 100, 7.8], ["CMEX10", 0x28, "{", 98, 102.5 + height / 2, 8, height / 3]];
+  return [...open, ...rows.flatMap((ch, i): Letter[] => [italic(ch, 108, top - step * i, 5), italic("x", 125, top - step * i, 5.7), ["CMMI10", 0x3e, ">", 133.5, top - step * i, 7.8], digit("0", 145, top - step * i)])];
+};
+
+test("what follows cases is not a part of them", async () => {
+  const stop: Letter = ["CMMI10", 0x3a, ".", 151.2, 100, 2.8];
+  const plus: Letter[] = [["CMR10", 0x2b, "+", 153.4, 100, 7.8], italic("c", 163.4, 100, 4.3)];
+  const row = (ch: string) => `${ch} & x > 0`;
+  const two = `\\begin{cases} ${row("a")} \\\\ ${row("b")} \\end{cases}`;
+  const three = `\\begin{cases} ${row("a")} \\\\ ${row("b")} \\\\ ${row("c")} \\end{cases}`;
+  const plain = (text: string) => text.replace(/\s|\$|\\,/gu, "");
+  assert.equal(plain(await copied(cases(["a", "b", "c"]))), plain(`f = ${three}`));
+  assert.equal(plain(await copied([...cases(["a", "b", "c"]), stop])), plain(`f = ${three}.`));
+  assert.equal(plain(await copied([...cases(["a", "b", "c"]), ...plus])), plain(`f = ${three} + c`));
+  assert.equal(plain(await copied([...cases(["a", "b"]), stop])), plain(`f = ${two}.`));
+  assert.equal(plain(await copied([...cases(["a", "b"]), ...plus])), plain(`f = ${two} + c`));
+  // \\implies has a space of 0.28 em on both sides of its own, so in a row it stands further off than another sign
+  const implies = (x: number): Letter[] => [["CMR10", 0x3d, "=", x, 100, 7.8], ["CMSY10", 0x29, "⇒", x + 6.1, 100, 10], italic("y", x + 21.7, 100, 4.9)];
+  assert.match(await copied([...cases(["a", "b", "c"]), ...implies(155.6)]), /0 \\\\ b & x > 0 \\(?:implies|Longrightarrow) y \\\\ c .*\\end\{cases\}/u);
+  assert.match(await copied([...cases(["a", "b", "c"]), ...implies(156.8)]), /\\end\{cases\} \\(?:implies|Longrightarrow) y/u);
+  // And so does what comes behind a space that somebody typed there
+  const chain = (gap: number): Letter[] => [["CMMI10", 0x3c, "<", 150 + gap, 100, 7.8], digit("1", 160.6 + gap, 100)];
+  for (const gap of [2.8, 4.45, 5.56, 6.1]) assert.match(await copied([...cases(["a", "b", "c"]), ...chain(gap)]), /b & x > 0\\?[,;:]? *< 1 \\\\ c/u, `${gap}`);
+  assert.match(await copied([...cases(["a", "b", "c"]), ...chain(3.98)]), /\\end\{cases\} < 1/u);
+  // Letters lean out of their box, a Y by 0.22 em, and an index has some room behind it
+  const ending = (last: (y: number) => Letter[], x: number) => copied([...cases(["a", "b", "c"]).filter(([, , ch, at]) => ch !== "0" || at !== 145), ...[114.4, 100, 85.6].flatMap(last), ["CMR10", 0x2b, "+", x, 100, 7.8], italic("d", x + 10, 100, 5.2)]);
+  assert.match(await ending((y) => [italic("Y", 144.2, y, 5.8)], 155.64), /x > Y \\end\{cases\} \+ d/u);
+  assert.match(await ending((y) => [italic("x", 144.3, y, 5.7)], 153.42), /x > x \\end\{cases\} \+ d/u);
+  assert.match(await ending((y) => [italic("x", 141, y, 5.7), digit("0", 146.7, y - 1.5, 7)], 154.12), /x > x_0 \\end\{cases\} \+ d/u);
+  assert.match(await ending((y) => [italic("Y", 144.2, y, 5.8)], 154.44), /b & x > Y \+ d \\\\ c/u, "in the row itself, only the letter leans");
+  // In small type the empty space at their end is as wide as in large type, 1.2 pt
+  const small = (letters: Letter[]) => letters.map(([font, code, ch, x, y, width, size = 10]): Letter => [font, code, ch, x * 0.8, 100 + (y - 100) * 0.8, width * 0.8, size * 0.8]);
+  const eight = (dx: number, code: number, ch: string): Letter[] => [["CMR8", code, ch, 120 + dx, 100, 6.6, 8], ["CMMI8", 0x63, "c", 129 + dx, 100, 3.7, 8]];
+  for (const [dx, code, ch] of [[3.09, 0x2b, "+"], [3.56, 0x3d, "="]] as const) assert.match(await copied([...small(cases(["a", "b", "c"])), ...eight(dx, code, ch)]), /\\end\{cases\} [+=] c/u, ch);
+  assert.match(await copied([...small(cases(["a", "b", "c"])), ...eight(3.78, 0x3d, "=")]), /b & x > 0\\?[,;:]? *= c \\\\ c/u);
+  // The comma of a row stays in it
+  const commas = [114.4, 100, 85.6].map((y): Letter => ["CMMI10", 0x3b, ",", 150, y, 2.8]);
+  assert.match(await copied([...cases(["a", "b", "c"]), ...commas]), /0, \\\\ b .*0, \\\\ c .*0, \\end\{cases\}/u);
+});
+
+test("an equation number keeps its prime", async () => {
+  const text = [126, 113, 87, 74].flatMap((y) => [100, 131, 162, 193, 225].flatMap((x) => word("words", x, y)));
+  const numbered = async (width: number, ...inside: Letter[]) => /\$\$.*\$\$/u.exec(await copied([...text, ...equation(200), ["CMR10", 0x28, "(", 242.2 - width, 100, 3.9], ...inside, ["CMR10", 0x29, ")", 246.1, 100, 3.9]]))?.[0];
+  assert.equal(await numbered(5, digit("1", 241.1, 100)), "$$x = y \\tag{1}$$");
+  assert.equal(await numbered(7.8, digit("1", 238.3, 100), ["CMSY7", 0x30, "′", 243.3, 103.6, 2.3, 7]), "$$x = y \\tag{$1'$}$$");
+  assert.equal(await numbered(9.8, digit("2", 236.3, 100), italic("a", 241.3, 98.5, 4.3, 7)), "$$x = y \\tag{$2_a$}$$");
+});
+
+test("an index before its letter does not hang on the sign before it", async () => {
+  // f = ₂F: right after the space around the sign, and touching the F
+  const text = await copied([italic("f", 100, 100, 4.9), ["CMR10", 0x3d, "=", 108.7, 100, 7.8], digit("2", 119.3, 98.5, 7), italic("F", 123.3, 100, 6.4)]);
+  assert.match(text, /f = \{\}_2 ?F/u);
+  // In a text, a raised number after a colon is a mark
+  const mark: Letter = ["CMR7", 0x31, "1", 97, 103.6, 4, 7];
+  assert.equal(await copied([...word("mail:", 70), mark, ...word("me", 101.2), ...word("if", 116), ...equation(132)]), "mail: 1me if $x = y$");
+});

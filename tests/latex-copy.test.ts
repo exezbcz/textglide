@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, before, test } from "node:test";
+import { drawingOf } from "../packages/core/src/latex/glyphs.ts";
 import { latexCopy } from "../packages/core/src/latex/index.ts";
 import { root, texRows, Unsure, write, type Elem } from "../packages/core/src/latex/write.ts";
 import { readCases } from "./latex/cases.mjs";
@@ -46,10 +47,11 @@ test("a part of a formula copies as that part, never as more", async () => {
 test("cutting through a fraction copies plain characters", async () => {
   const page = pageOf("\\frac{x+1}{y-1}");
   const layout = await layoutOf(cm, page);
-  // The layout reads x, y, −, +, 1, 1: a selection from the top can hold a part of the bottom
+  // The layout reads x + 1, then y − 1: a selection from the top can end in the bottom
   const x = find(layout, "x");
   assert.equal(await copyPage(cm, page, { latex: true, layout, from: x, to: find(layout, "x", { after: true }) }), "$x$");
-  const cut = await copyPage(cm, page, { latex: true, layout, from: x, to: find(layout, "+", { after: true }) });
+  assert.equal(await copyPage(cm, page, { latex: true, layout, from: x, to: find(layout, "+", { after: true }) }), "$x+$");
+  const cut = await copyPage(cm, page, { latex: true, layout, from: x, to: find(layout, "y", { after: true }) });
   assert.doesNotMatch(cut, /\$|\\/u);
   assert.match(cut, /x.*y/u);
 });
@@ -68,6 +70,25 @@ test("has nothing to say before a page is ready, then the same text every time",
   assert.equal(writer.write(layout, all(layout), {}), undefined);
 });
 
+test("other pages than before are asked again about the hyphens", async () => {
+  const page = pageOf("\\frac{x+1}{y-1}");
+  const layout = await layoutOf(cm, page);
+  const writer = latexCopy({ getPage: (n) => cm.getPage(n) });
+  await writer.prepare([layout]);
+  const other = { ...layout, page: page + 1 };
+  const write = (...pages: any[]) => {
+    // Read once to see whether anything changed, and again when the text is put together
+    let reads = 0;
+    writer.write(layout, all(layout), { pages, get dehyphenate() { return void reads++; } });
+    return reads > 1;
+  };
+  assert.ok(write(layout), "the first time");
+  assert.ok(!write(layout), "the same page");
+  assert.ok(write(layout, other), "one more page");
+  assert.ok(!write(layout, other), "the same two");
+  assert.ok(write(layout, { ...other }), "another page of the same number");
+});
+
 test("reads the text the way the host did, with ligatures split or not", async () => {
   const pdf = await openPdf(new URL("../demo/public/samples/latex-paper.pdf", import.meta.url).pathname);
   const [split, whole] = [await layoutOf(pdf, 1, {} as any), await layoutOf(pdf, 1)];
@@ -75,9 +96,15 @@ test("reads the text the way the host did, with ligatures split or not", async (
   await pdf.loadingTask.destroy();
 });
 
-test("leaves the text alone when PDF.js was not asked for the fonts' details", async () => {
+test("leaves the text alone when PDF.js was not asked for the fonts' details", async (t) => {
   const pdf = await openPdf(`${here}pdf/cm.pdf`, { fontExtraProperties: false });
   const page = pageOf("\\frac{x+1}{y-1}");
+  if ((await drawingOf(await pdf.getPage(page))).named) {
+    // Older versions of PDF.js tell the names of the fonts to everybody
+    assert.match(await copyPage(pdf, page, { latex: true }), /\\frac\{x ?\+ ?1\}\{y ?- ?1\}/u);
+    await pdf.loadingTask.destroy();
+    return t.diagnostic("this version of PDF.js needs no option");
+  }
   const warn = console.warn;
   const warnings: string[] = [];
   console.warn = (text: string) => void warnings.push(text);

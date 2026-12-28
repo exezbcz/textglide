@@ -3,7 +3,7 @@
  * rows, accents and scripts. Whatever is not clear is marked as an error instead of being guessed.
  */
 import type { Glyph, Shape } from "./glyphs.ts";
-import { least, most, option, root, rowSize, symbolOf, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
+import { lean, least, most, option, root, rowSize, symbolOf, texRows, unclear, Unsure, write, type Box, type Elem, type Kind } from "./write.ts";
 
 const BIG = /^[∑∏∐⋃⋂⨄⋀⋁⨆⨀⨁⨂∫∬∭∮]$/u;
 const FENCE = /^[()[\]{}⟨⟩⌊⌋⌈⌉|‖∣∥]$/u;
@@ -118,7 +118,8 @@ export function atoms(glyphs: readonly Glyph[]): Box[] {
     if (flat && (dx <= 0 || (a.char === "." && !a.math && dx < 0.3 * a.size))) continue;
     if (!flat && Math.abs(dy) > 0.6 * a.size) continue;
     const char = flat ? (a.char === "." ? "…" : "⋯") : Math.abs(dx) < 0.05 * a.size ? "⋮" : "⋱";
-    const box = merge([a, b, c], { char, kind: kindOf(char), math: true });
+    // Dots typed in a text are only a formula when they stand in one
+    const box = merge([a, b, c], { char, kind: kindOf(char), math: char !== "…" || a.math || b.math || c.math });
     if (!flat) Object.assign(box, { centred: true, y: (a.y + c.y) / 2 - 0.15 * a.size });
     out.splice(i, 3, box);
   }
@@ -357,8 +358,10 @@ export class Reader {
       }
       if (!drawn || bases.length < 2) {
         const at = middle(mark);
+        // A sign that can be typed is an accent only right over a letter. Beside it, as in x^2, it is itself
+        const typed = /^[\^~`]$/u.test(mark.char);
         const best = under
-          .filter((b) => b.x0 - 0.15 * b.size <= at && b.x1 + 0.35 * b.size >= at)
+          .filter((b) => b.x0 - (typed ? 0 : 0.15) * b.size <= at && b.x1 + (typed ? 0 : 0.35) * b.size >= at)
           .sort((a, b) => Math.abs(middle(a) - at) - Math.abs(middle(b) - at))[0];
         bases = best ? [best] : [];
       }
@@ -426,7 +429,8 @@ export class Reader {
     let { top, bottom } = first;
     const size = Math.max(...inRange.map((b) => (b.centred ? 0 : b.size)));
     const large = (b: Box) => !b.centred && b.size > 0.87 * size;
-    for (let grown = true; grown; ) {
+    // Formulas take four rounds at most. What takes many more is made up
+    for (let grown = true, round = 0; grown && round < 20; round++) {
       grown = false;
       for (const b of inRange) {
         if (taken.has(b) || b.top < bottom + 0.03 * b.size) continue;
@@ -505,9 +509,17 @@ export class Reader {
         const index = this.boxes.filter(
           (b) => b !== sign && !inside.includes(b) && b.size < 0.8 * size && b.x1 > signBox.x0 + 0.12 * size && b.x1 < signBox.x1 && b.x0 > signBox.x0 - 1.5 * size && b.y > (drawnRoot ? shape.y0 : inside[0].y) && b.y < y - 0.05 * size,
         );
+        // A long one starts before the sign. Letters that lean over, such as V, have up to a quarter of their size of room behind them
+        let first: Box | undefined = index.sort((a, b) => a.x0 - b.x0)[0];
+        while (first) {
+          const { x0, y: level, size: em }: Box = first;
+          first = this.boxes.find((b) => b.x0 < x0 && Math.abs(x0 - b.x1) < 0.25 * em && Math.abs(b.y - level) < 0.6 * em && b.size < 1.2 * em && b.size > 0.6 * em && !b.centred && !inside.includes(b) && !index.includes(b));
+          if (first) index.unshift(first);
+        }
         const main = this.#baseline(inside);
         this.#build([...(sign ? [sign] : []), ...inside, ...index], index.length ? [inside, index] : [inside], root, {
-          x0: Math.min(signBox.x0, ...index.map((b) => b.x0)), x1: shape.x1, top: y, y: main.y, centred: main.centred, size,
+          // TeX leaves a little room before the index
+          x0: Math.min(signBox.x0, ...index.map((b) => b.x0 - 0.28 * size)), x1: shape.x1, top: y, y: main.y, centred: main.centred, size,
         });
         done();
         continue;
@@ -542,7 +554,9 @@ export class Reader {
         const flat = boxes.filter((b) => b.size > 0.87 * size).sort((a, b) => a.x0 - b.x0);
         if (boxes.filter((b) => !b.math && /^\p{L}{2,}$/u.test(b.char)).length > 1 || flat.some((b, i) => i && b.x0 - most(flat.slice(0, i), "x1") > 1.5 * size)) continue;
         const main = this.#baseline(boxes);
-        this.#build(boxes, [boxes], (inner) => `\\${name}{${inner}}`, { ...main, size, ...(name === "overline" ? { top: y } : { bottom: y }) });
+        // A word or number of the text with a line under it, such as a link, is not a formula by itself
+        const math = name === "overline" || boxes.some((b) => b.math || (b.char.length === 1 && b.alphabet !== "rm"));
+        this.#build(boxes, [boxes], (inner) => `\\${name}{${inner}}`, { ...main, math, size, ...(name === "overline" ? { top: y } : { bottom: y }) });
         done();
         break;
       }
@@ -804,8 +818,24 @@ export class Reader {
     for (let i = 1; i < sorted.length; end = Math.max(end, sorted[i++].x1)) {
       const gap = (sorted[i].x0 - end) / size;
       const [rows, tail] = [sorted.slice(0, i), sorted.slice(i)];
+      const kind = (b: Box) => (b.char === "." ? "punct" : b.kind);
+      const [middle, sign] = [main(rows).some(onAxis), kind(sorted[i])];
       // The middle one of three rows is on the axis too, but its cells are only 1 em apart
-      if (gap < (main(rows).some(onAxis) ? 1.25 : 0.72) || !main(tail).length || !main(tail).every(onAxis) || this.#lines(rows, size).length < 2) continue;
+      let least = middle ? 1.25 : 0.72;
+      // Cases end with an empty space of 1.2 pt, so a sign after them stands that much further off than one in a row.
+      // In the row on the axis, a space that somebody typed is wider than that. A row can also end with a comma when the
+      // others do
+      if (/^(bin|rel|punct)$/u.test(sign)) {
+        const rightmost = (boxes: readonly Box[]) => boxes.reduce((p, b) => (b.x1 > p.x1 ? b : p));
+        const lasts = this.#lines(rows, size).map(rightmost);
+        const ends = sign === "punct" && middle && lasts.some((b) => kind(b) === "punct");
+        // A letter that leans and an index have some room behind them
+        const reach = Math.max(end, ...lasts.map((b) => b.x1 + (b.size > 0.87 * size ? lean(b) : 0.05) * size));
+        const extra = (sorted[i].x0 - reach) / size - (sign === "punct" ? 0 : sign === "bin" ? 0.22 : 0.28);
+        const own = middle && sign !== "punct" && extra > Math.min(Math.max(0.12, 1.2 / size), 0.15) + 0.013 + this.slack / size;
+        if (!ends && extra > (own ? 0.36 : Math.max(0.07, this.slack / size))) least = 0;
+      }
+      if (gap < least || !main(tail).length || !main(tail).every(onAxis) || this.#lines(rows, size).length < 2) continue;
       return rows;
     }
     return sorted;
@@ -940,11 +970,18 @@ export class Reader {
 
     const elems: Elem[] = [];
     let small: Box[] = [];
-    const flush = () => {
+    const flush = (next?: Box) => {
       if (!small.length) return;
       let owner = elems.at(-1);
+      // After the space around a sign, and touching the next letter: an index before it, as in f = ₂F
+      const off = owner ? least(small, "x0") - owner.x1 : 0;
+      if (next && owner?.base && (next.math || owner.base.math) && /^(bin|rel)$/u.test(owner.base.kind) && off > 0.15 * size && next.x0 - most(small, "x1") < 0.4 * off) owner = undefined;
       if (!owner) elems.push((owner = { base: null, sub: [], sup: [], x0: small[0].x0, x1: small[0].x0 }));
-      const reason = unclear(() => this.#scripts(owner, small, y!, size));
+      const reason = unclear(() => {
+        // Its scripts would be this very row again
+        if (!owner.base && small.length === sorted.length) throw new Unsure("scripts of nothing");
+        this.#scripts(owner, small, y!, size);
+      });
       if (reason) {
         if (strict) throw new Unsure(reason);
         owner.error = reason;
@@ -958,7 +995,7 @@ export class Reader {
       const stands = Math.abs(this.#stand(b, size) - y) < (b.centred ? 0.16 : 0.045) * size + this.slack;
       const main = stands && (b.centred || b.size > 0.87 * size || !elems.length);
       if (main || (b.size > 0.87 * size && !b.centred && !(minimal && Math.abs(b.y - y) > 0.12 * size && Math.abs(b.y - y) < 0.8 * size))) {
-        flush();
+        flush(b);
         if (!main && strict) throw new Unsure("letters off the line");
         elems.push({ base: b, sub: [], sup: [], x0: b.x0, x1: b.x1, error: main ? b.error : "letters off the line" });
       } else if (stands && !b.centred && b.size > 0.75 * size) {

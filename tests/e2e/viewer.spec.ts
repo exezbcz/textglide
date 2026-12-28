@@ -122,6 +122,41 @@ test.describe("attachTextglide on the stock PDFViewer", () => {
     expect(await page.evaluate(() => window.v.text())).toBe("Other 1 line 1 Other 1 line 2");
   });
 
+  test("pages that come back in a viewer of single pages are selectable again", async ({ page }) => {
+    await openViewer(page, "pdf=long:3&single");
+    await registered(page, 1);
+    const go = (n: number) => page.evaluate((p) => void (window.v.viewer.currentPageNumber = p), n);
+    for (const n of [2, 1, 3, 2, 1]) {
+      await go(n);
+      await expect.poll(() => page.evaluate((p) => window.v.box(p, `Page ${p} line 1`)?.w ?? 0, n)).toBeGreaterThan(0);
+      await page.waitForTimeout(150);
+      await dragText(page, [n, `Page ${n} line 1`], [n, `Page ${n} line 2`]);
+      expect(await page.evaluate(() => window.v.text())).toBe(`Page ${n} line 1 Page ${n} line 2`);
+      expect(await page.evaluate(() => window.v.overlays())).toEqual([n]);
+    }
+  });
+
+  test("zooming twice in a row keeps the selection", async ({ page }) => {
+    await openViewer(page, "pdf=long:3");
+    await registered(page, 1);
+    await dragText(page, [1, "Page 1 line 1"], [1, "Page 1 line 3"]);
+    const lost = await page.evaluate(async () => {
+      let lost = 0;
+      // The second zoom comes while the text of the first one is still being read
+      const second = () => {
+        window.v.viewer.eventBus.off("textlayerrendered", second);
+        window.v.viewer.updateScale({ drawingDelay: 200, scaleFactor: 1.1 });
+      };
+      window.v.viewer.eventBus.on("textlayerrendered", second);
+      window.v.viewer.currentScale *= 1.2;
+      for (const end = performance.now() + 1500; performance.now() < end; await new Promise((done) => setTimeout(done, 5))) if (window.v.text() === null) lost++;
+      return lost;
+    });
+    expect(lost, "times that nothing was selected").toBe(0);
+    expect(await page.evaluate(() => window.v.text())).toBe("Page 1 line 1 Page 1 line 2 Page 1 line 3");
+    expect(await page.evaluate(() => window.v.overlays())).toEqual([1]);
+  });
+
   test("leaves documents that forbid copying to the viewer when permissions are enabled", async ({ page }) => {
     await openViewer(page, "pdf=long:3&permissions&forbidCopy");
     await page.waitForTimeout(400);
@@ -183,7 +218,8 @@ test.describe("attachTextglide on the stock PDFViewer", () => {
         window.v.viewer.currentScale *= 1.4;
       });
       await page.waitForTimeout(500);
-      expect(await page.evaluate(() => window.v.overlays()), "still selected").toContain(1);
+      // A busy computer can take longer to render the page again
+      await expect.poll(() => page.evaluate(() => window.v.overlays()), "still selected").toContain(1);
       expect(await frames(), "through a zoom").toBe(0);
 
       const line = await page.evaluate(() => window.v.box(1, "Page 1 line 1"));

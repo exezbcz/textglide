@@ -142,14 +142,14 @@ export function readFont(name: string): Font {
   return { name: bare, alphabet: "rm", math: false, snapped: /^(KaTeX|MathJax)_/u.test(bare), ...known };
 }
 
-/** Unicode's styled letters (𝑥, 𝐀, ℝ) as a plain letter and its alphabet. */
-const STYLES: Alphabet[] = ["bf", "it", "bi", "scr", "scr", "frak", "bb", "frak", "sf", "sf", "sf", "sf", "tt"];
+/** Unicode's styled letters (𝑥, 𝐀, ℝ) as a plain letter and its alphabet. Null for bold script and the like, which LaTeX would show as another letter. */
+const STYLES: Array<Alphabet | null> = ["bf", "it", "bi", "scr", null, "frak", "bb", null, "sf", null, null, null, "tt"];
 const GREEK = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡϴΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ";
 const LETTERLIKE: Record<string, [string, Alphabet]> = { ℎ: ["h", "it"] };
 for (const [alphabet, plain, styled] of [["bb", "CHNPQRZ", "ℂℍℕℙℚℝℤ"], ["scr", "BEFHILMRego", "ℬℰℱℋℐℒℳℛℯℊℴ"], ["frak", "CHZ", "ℭℌℨ"]] as const) {
   [...styled].forEach((ch, i) => (LETTERLIKE[ch] = [plain[i], alphabet]));
 }
-export function unstyle(ch: string): [string, Alphabet] | null {
+export function unstyle(ch: string): [string, Alphabet | null] | null {
   const cp = ch.codePointAt(0)!;
   if (LETTERLIKE[ch]) return LETTERLIKE[ch];
   if (cp < 0x1d400 || cp > 0x1d7ff) return null;
@@ -160,9 +160,9 @@ export function unstyle(ch: string): [string, Alphabet] | null {
   if (cp < 0x1d6a8) return [cp === 0x1d6a4 ? "ı" : "ȷ", "it"];
   if (cp < 0x1d7ce) {
     const letter = GREEK[(cp - 0x1d6a8) % 58];
-    return [letter === "ϴ" ? "Θ" : letter, (["bf", "it", "bi", "sf", "sf"] as const)[Math.floor((cp - 0x1d6a8) / 58)]];
+    return [letter === "ϴ" ? "Θ" : letter, (["bf", "it", "bi", null, null] as const)[Math.floor((cp - 0x1d6a8) / 58)]];
   }
-  return [String((cp - 0x1d7ce) % 10), (["bf", "bb", "sf", "sf", "tt"] as const)[Math.floor((cp - 0x1d7ce) / 10)]];
+  return [String((cp - 0x1d7ce) % 10), (["bf", "bb", "sf", null, "tt"] as const)[Math.floor((cp - 0x1d7ce) / 10)]];
 }
 
 /** TeX's extension font: the character at each code, and how far it reaches down from its origin in em. */
@@ -331,7 +331,7 @@ export function decode(g: PdfGlyph, font: Font): { char: string; alphabet: Alpha
   // Adobe's Symbol font calls TeX's \phi and \varphi the other way round
   if (SYMBOL_FONT.test(font.name)) char = { "φ": "ϕ", "ϕ": "φ", "ϒ": "Υ" }[char] ?? char;
   const plain = [...char].length === 1 ? unstyle(char) : null;
-  if (plain) return { char: plain[0], alphabet: plain[1] };
+  if (plain) return plain[1] ? { char: plain[0], alphabet: plain[1] } : { char: "", alphabet: "rm" };
   char = char.replace(/[\ufb00-\ufb06]/gu, (c) => c.normalize("NFKC"));
   // Capital Greek is upright in TeX's text fonts, and symbols have no alphabet of their own
   const letter = /[\p{L}\d]/u.test(char);
@@ -411,6 +411,7 @@ export async function drawingOf(page: PdfPageLike): Promise<Drawing> {
     if (!known.has(fn)) return;
     let a = list.argsArray[i] as any[];
     if (fn === OP.setFont) fonts.set(a[0], {});
+    if (fn === OP.setGState) for (const [key, value] of a[0] ?? []) if (key === "Font") fonts.set(value[0], {});
     // Of a long path only its start matters, and that it is long
     if (fn === OP.constructPath && a[1]?.[0]?.length > 17) a = [a[0], [a[1][0].slice(0, 17)], a[2]];
     fnArray.push(fn);

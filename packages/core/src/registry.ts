@@ -39,6 +39,7 @@ export class PageRegistry {
   readonly layoutCache = new Map<number, PageLayout>();
   readonly textNodeToCaretBase = new WeakMap<Text, { page: number; runIndex: number; itemIndex: number }>();
 
+  private sortedLayouts: readonly PageLayout[] | null = null;
   private readonly maxCachedPages: number;
   private readonly renderOverlay: boolean;
   private readonly marginMarkers: boolean;
@@ -65,6 +66,7 @@ export class PageRegistry {
   cacheLayout(layout: PageLayout, pinnedRange?: { startPage: number; endPage: number } | null): void {
     this.layoutCache.delete(layout.page);
     this.layoutCache.set(layout.page, layout);
+    this.sortedLayouts = null;
     this.trim(pinnedRange);
   }
 
@@ -76,7 +78,13 @@ export class PageRegistry {
       if (this.mounted.has(page)) continue;
       if (pinnedRange && page >= pinnedRange.startPage && page <= pinnedRange.endPage) continue;
       this.layoutCache.delete(page);
+      this.sortedLayouts = null;
     }
+  }
+
+  /** The layouts of all pages that were read, in their order. Every page of a selection asks for them. */
+  allLayouts(): readonly PageLayout[] {
+    return (this.sortedLayouts ??= [...this.layoutCache.values()].sort((a, b) => a.page - b.page));
   }
 
   register(
@@ -147,9 +155,10 @@ export class PageRegistry {
   }
 
   isInsideMountedPage(target: EventTarget | null): boolean {
-    if (!(target instanceof Node)) return false;
+    // Not `instanceof`: in a frame, nodes belong to another window
+    if (!(target as Node | null)?.nodeType) return false;
     for (const mp of this.mounted.values()) {
-      if (mp.pageElement.contains(target)) return true;
+      if (mp.pageElement.contains(target as Node)) return true;
     }
     return false;
   }
@@ -298,5 +307,6 @@ export class PageRegistry {
     }
     this.mounted.clear();
     this.layoutCache.clear();
+    this.sortedLayouts = null;
   }
 }

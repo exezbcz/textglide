@@ -75,7 +75,11 @@ test("copies as before without the option, and without the fonts' details", asyn
   await open(page, "doc=equation&latex=noextra");
   await selectAll(page);
   await page.waitForTimeout(500);
-  expect(await copyAndPaste(page)).toBe(plain);
+  // Older versions of PDF.js tell the names of the fonts to everybody, and need no option
+  const tells = await page.evaluate(() => window.h.tellsFontNames());
+  const copy = await copyAndPaste(page);
+  if (tells) expect(copy).toContain(String.raw`\frac{\exp(s_{ij})}{\sum_{k=1}^n\exp(s_{ik})}`);
+  else expect(copy).toBe(plain);
 });
 
 test("works as an option of attachTextglide", async ({ page }) => {

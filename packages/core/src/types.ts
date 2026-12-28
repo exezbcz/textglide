@@ -38,6 +38,8 @@ export type PdfTextItemLike = {
 export type PdfTextStyleLike = {
   ascent?: number;
   descent?: number;
+  /** The text runs from top to bottom. */
+  vertical?: boolean;
 };
 
 /** pdf.js `textContent.styles`, keyed by `item.fontName`. */
@@ -244,7 +246,7 @@ export type PageTextWriter = {
    */
   prepare: (layouts: readonly PageLayout[]) => Promise<void>;
   /** The text of a part of a page, null for the usual text, undefined while the page is not ready. */
-  write: (layout: PageLayout, range: PageTextRange, options: { dehyphenate?: boolean; normalizeUnicode?: boolean }) => string | null | undefined;
+  write: (layout: PageLayout, range: PageTextRange, options: { dehyphenate?: boolean; normalizeUnicode?: boolean; pages?: readonly PageLayout[] }) => string | null | undefined;
   /** Called when the host opens another document. */
   reset: () => void;
 };
@@ -266,7 +268,10 @@ export type PdfSelectionOptions = {
   pageCount?: number;
   /** Maximum unmounted page layouts retained in LRU cache (default: 48; selected pages stay pinned). */
   maxCachedPages?: number;
-  /** Rejoin hyphenated line-wrapped words in clean copied text (default: true). */
+  /**
+   * Rejoin words that a line break cut in two (default: true). A hyphen stays where the pages read so far show that it
+   * belongs to the word. With `false` every hyphen at a line end stays, with a space after it.
+   */
   dehyphenate?: boolean;
   /** Normalize ligatures (ﬁ -> fi) and split accents in clean text (default: true). */
   normalizeUnicode?: boolean;

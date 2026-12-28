@@ -197,12 +197,12 @@ const LEAN: Record<string, string> = {
   it: "B5C7D3E6F14H8I8J10K7M11N11O3P14S6T14U11V22W14X8Y22Z7f11g4j6k3q4r3v4w3y4z4Γ14Θ3Ξ8Π8Σ6Υ14Ψ11α1β5δ4ζ7η4θ3ν6ο4σ4τ11φ1ψ4",
   cal: "B3C6D3E9F10G6I7J19N15O3P8S8T25U10V8W8X15Y8Z8",
 };
-function overhang({ base, sub, sup }: Elem): number {
-  if (!base || base.tex || sub.length || sup.length) return 0;
-  const list = LEAN[base.alphabet === "bi" ? "it" : base.alphabet];
-  const at = list ? list.indexOf(base.char) : -1;
-  return at < 0 || base.char.length !== 1 ? 0 : parseInt(list.slice(at + 1), 10) / 100;
+export function lean({ alphabet, char, tex }: Box): number {
+  const list = LEAN[alphabet === "bi" ? "it" : alphabet];
+  const at = list && !tex && char.length === 1 ? list.indexOf(char) : -1;
+  return at < 0 ? 0 : parseInt(list.slice(at + 1), 10) / 100;
 }
+const overhang = ({ base, sub, sup }: Elem): number => (!base || sub.length || sup.length ? 0 : lean(base));
 
 export function rowSize(elems: readonly Elem[]): number {
   let size = 0;
@@ -248,7 +248,8 @@ export function write(elems: readonly Elem[], inScript = false): string {
 
     // (mod n) comes with its own space and brackets
     if (e.base?.char === "(" && elems[i + 1]?.base?.char === "mod") {
-      const close = elems.findIndex((other, k) => k > i && other.base?.char === ")");
+      let depth = 0;
+      const close = elems.findIndex(({ base }, k) => k >= i && (depth += Number(base?.char === "(") - Number(base?.char === ")")) === 0);
       if (close > 0 && !elems[close].sub.length && !elems[close].sup.length) {
         out = `${out}${out ? " " : ""}\\pmod{${write(elems.slice(i + 2, close))}}`;
         i = close;
@@ -277,6 +278,8 @@ export function write(elems: readonly Elem[], inScript = false): string {
     let tex = e.base ? boxTex(e.base) : "{}";
     // LaTeX refuses a second index in the same place, and the page has no such thing either
     if (e.base?.tex && e.base.kind === "op" && ((e.sub.length && e.base.tex.includes("_{")) || (e.sup.length && e.base.tex.includes("^{")))) throw new Unsure("two scripts in one place");
+    // Right after a brace, they would be its label
+    if (/^\\(?:over|under)brace/u.test(tex) && (e.sub.length || e.sup.length)) tex = `{${tex}}`;
     const kind = kinds[i];
     if (e.base && !e.base.tex) {
       const { char } = e.base;

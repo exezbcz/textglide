@@ -1,3 +1,4 @@
+import { idOf } from "../text.ts";
 import type { PageLayout, PageTextWriter, PdfTextItemLike } from "../types.ts";
 import { alignItems, drawingOf, type Drawing, type PdfPageLike } from "./glyphs.ts";
 import { givenFormulas, type GivenFormula, type StructNode } from "./mathml.ts";
@@ -121,7 +122,7 @@ export function latexCopy({ getPage, maxPages = 48, onPage }: LatexCopyOptions):
       const entry = pages.get(layout.page);
       const copy = entry && copier(entry, layout);
       if (!copy) return copy;
-      const from = [range.startRun, range.startOffset, range.endRun, range.endOffset, options.dehyphenate, options.normalizeUnicode].join();
+      const from = [range.startRun, range.startOffset, range.endRun, range.endOffset, options.dehyphenate, options.normalizeUnicode, options.pages?.map(idOf)].join();
       if (entry.from !== from) Object.assign(entry, { text: copy(range, options), from });
       return entry.text;
     },

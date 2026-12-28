@@ -138,3 +138,106 @@ test("letters in a style that LaTeX has no command for are given up", () => {
 test("no sign of a broken formula is skipped", () => {
   for (const broken of ["<mi>x</mi><mo><</mo><mi>y</mi>", "<mi>x</mi><mi>y</mi><", "<mi>x</mi><![CDATA[+]]><mi>y</mi>", "<mi>x</mi><1><mi>y</mi>"]) assert.equal(mathmlToLatex(`<math>${broken}</math>`), null, broken);
 });
+
+/** What comes out has to be LaTeX that compiles. */
+function given(inside: string) {
+  const tex = mathmlToLatex(`<math>${inside}</math>`);
+  if (tex) katex.renderToString(tex, { throwOnError: true, strict: false });
+  return tex;
+}
+
+test("bars around a determinant between other bars keep their partners", () => {
+  const table = "<mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable>";
+  const tex = given(`<mo>|</mo><mfrac><mn>1</mn><mn>2</mn></mfrac><mo>+</mo><mo>|</mo>${table}<mo>|</mo><mo>|</mo>`);
+  assert.equal(tex, "\\left|\\frac{1}{2} + \\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}\\right|");
+});
+
+test("two bars written as one sign are not the two sides of a table", () => {
+  const table = "<mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable>";
+  const half = "<mfrac><mn>1</mn><mn>2</mn></mfrac>";
+  assert.match(given(`${half}${table}<mo>||</mo>`) ?? "\\frac", /\\frac/u);
+  assert.match(given(`<mo>||</mo>${table}${half}`) ?? "\\frac", /\\frac/u);
+});
+
+test("text around an element inside of a symbol is not dropped", () => {
+  assert.equal(given("<mi>x</mi><mo>=</mo><mn>12<malignmark/>.3</mn>"), null);
+  assert.equal(given("<mtext>for <mi>x</mi> positive</mtext>"), null);
+});
+
+test("limits on top of limits stay where they are", () => {
+  const mo = (sign: string) => `<mo>${sign}</mo>`;
+  assert.equal(given(`<munder><munder>${mo("∑")}<mi>i</mi></munder><mi>j</mi></munder>`), "\\underset{j}{\\sum_i}");
+  assert.equal(given(`<munder><msub>${mo("∫")}<mi>A</mi></msub><mi>B</mi></munder>`), "\\underset{B}{\\int_A}");
+  assert.equal(given(`<mover><munder>${mo("∑")}<mi>i</mi></munder><mi>n</mi></mover>`), "\\sum_i^n", "one of each has its place");
+  assert.equal(given(`<mover><mover><mover><mi>a</mi>${mo("⏞")}</mover><mi>x</mi></mover><mi>y</mi></mover>`), "\\overset{y}{\\overbrace{a}^x}");
+  assert.equal(given(`<mover><msub><msup>${mo("∑")}${mo("′")}</msup><mi>i</mi></msub><mi>n</mi></mover>`), "\\overset{n}{\\sum'_i}", "a prime is one too");
+  assert.equal(given(`<munder><msup><munder>${mo("∑")}<mi>i</mi></munder><mi>n</mi></msup><mi>j</mi></munder>`), "\\underset{j}{{\\sum_i}^n}");
+  assert.equal(given(`<mover><mrow><mover><mi>a</mi>${mo("⏞")}</mover>${mo("+")}<mi>b</mi></mrow><mi>n</mi></mover>`), "\\overset{n}{\\overbrace{a} + b}", "a label over more than the brace");
+});
+
+test("signs in the name of an operator are not read as LaTeX", () => {
+  for (const [name, sign] of [["a%b", "\\%"], ["a&amp;b", "\\&"], ["a{b", "\\{"], ["a_b", "\\_"]]) {
+    const tex = given(`<munder><mi mathvariant="normal">${name}</mi><mi>x</mi></munder>`);
+    assert.ok(tex?.includes(`\\mathrm{a}${sign}\\mathrm{b}`), `${name}: ${tex}`);
+  }
+  assert.equal(given('<munder><mi mathvariant="normal">argmax</mi><mi>x</mi></munder>'), "\\operatorname*{argmax}_x");
+});
+
+test("bars with space around them are a relation, one or two of them", () => {
+  const between = (sign: string, space: string) => given(`<mi>a</mi><mo lspace="${space}" rspace="${space}">${sign}</mo><mi>b</mi>`);
+  for (const sign of ["‖", "∥"]) assert.equal(between(sign, "0.2778em"), "a \\parallel b");
+  assert.equal(between("|", "thickmathspace"), "a \\mid b");
+  for (const none of ["0", "0em", "0.0em"]) assert.equal(given(`<mo lspace="${none}" rspace="${none}">|</mo><mi>x</mi><mo lspace="${none}" rspace="${none}">|</mo>`), "|x|", none);
+});
+
+test("bars that are a relation are not the two sides of the table between them", () => {
+  const table = "<mtable><mtr><mtd><mi>x</mi></mtd></mtr><mtr><mtd><mi>y</mi></mtd></mtr></mtable>";
+  const bar = (sign: string) => `<mo lspace="0.2778em" rspace="0.2778em">${sign}</mo>`;
+  assert.equal(given(`<mi>a</mi>${bar("‖")}${table}${bar("‖")}<mi>b</mi>`), "a \\parallel \\begin{matrix} x \\\\ y \\end{matrix} \\parallel b");
+});
+
+test("small bars of the letters around a table are not its two sides", () => {
+  const table = "<mtable><mtr><mtd><mi>x</mi></mtd></mtr><mtr><mtd><mi>y</mi></mtd></mtr></mtable>";
+  const size = (letter: string) => `<mo stretchy="false">|</mo><mi>${letter}</mi><mo stretchy="false">|</mo>`;
+  assert.equal(given(`${size("A")}${table}${size("B")}`), "|A|\\begin{matrix} x \\\\ y \\end{matrix}|B|");
+  assert.equal(given(`<mo>|</mo>${table}<mo>|</mo>`), "\\begin{vmatrix} x \\\\ y \\end{vmatrix}");
+});
+
+test("what LaTeX would show as something else is not given", () => {
+  // Two letters that differ only in their weight or their slant would come out as one
+  for (const letter of ["𝗔", "𝘈", "𝘼", "𝓐", "𝕬", "𝝖", "𝟬"]) assert.equal(mathmlToLatex(`<math><mi>${letter}</mi><mo>=</mo><mi>x</mi></math>`), null, letter);
+  for (const [letter, tex] of [["𝖠", "\\mathsf{A}"], ["𝒜", "\\mathscr{A}"], ["𝔄", "\\mathfrak{A}"], ["𝐀", "\\mathbf{A}"]]) assert.equal(mathmlToLatex(`<math><mi>${letter}</mi></math>`), tex);
+  const cells = (first: string) => `<math><mtable><mtr><mtd ${first}><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd></mtr></mtable></math>`;
+  assert.equal(mathmlToLatex(cells('rowspan="2"')), null);
+  assert.equal(mathmlToLatex(cells('columnspan="2"')), null);
+  assert.ok(mathmlToLatex(cells('rowspan="1" columnspan="1"')));
+  const lines = (between: string) => mathmlToLatex(`<math><mi>x</mi><mo>=</mo><mn>1</mn>${between}<mi>y</mi><mo>=</mo><mn>2</mn></math>`);
+  assert.equal(lines('<mspace linebreak="newline"/>'), null);
+  assert.equal(lines('<mspace linebreak="indentingnewline"/>'), null);
+  assert.equal(lines('<mo linebreak="newline">,</mo>'), null);
+  assert.equal(lines('<mo linebreak="nobreak">,</mo>'), "x = 1, y = 2");
+});
+
+test("what hangs on a letter with a prime goes around both", () => {
+  const prime = "<msup><mi>f</mi><mo>′</mo></msup>";
+  assert.equal(given(`<msup>${prime}<mn>2</mn></msup>`), "{f'}^2");
+  assert.equal(given(`<msubsup>${prime}<mi>i</mi><mn>2</mn></msubsup>`), "{f'}_i^2");
+  assert.equal(given(`<msub>${prime}<mi>i</mi></msub>`), "f'_i");
+  assert.equal(given(`<msup>${prime}<mo>′</mo></msup>`), "f''");
+});
+
+test("cases with something after them", () => {
+  const table = "<mrow><mo>{</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mi>x</mi></mtd></mtr><mtr><mtd><mn>2</mn></mtd><mtd><mi>y</mi></mtd></mtr></mtable></mrow>";
+  const cases = "f = \\begin{cases} 1 & x \\\\ 2 & y \\end{cases}";
+  const f = "<mi>f</mi><mo>=</mo>";
+  assert.equal(given(`${f}${table}`), cases);
+  assert.equal(given(`${f}${table}<mo>.</mo>`), `${cases}.`);
+  assert.equal(given(`${f}${table}<mo>+</mo><mn>1</mn>`), `${cases} + 1`);
+  // Brackets around them close with each other, not with the brace
+  const tall = table.replace("<mn>1</mn>", "<mfrac><mn>1</mn><mn>2</mn></mfrac>");
+  assert.equal(given(`<mo>(</mo>${table}<mo>)</mo>`), "(\\begin{cases} 1 & x \\\\ 2 & y \\end{cases})");
+  assert.equal(given(`<mo>(</mo>${tall}<mo>)</mo>`), "\\left(\\begin{cases} \\frac{1}{2} & x \\\\ 2 & y \\end{cases}\\right)");
+  assert.equal(given(`<mo>{</mo>${table}<mo>,</mo><mn>1</mn><mo>}</mo>`), "\\{\\begin{cases} 1 & x \\\\ 2 & y \\end{cases}, 1\\}");
+  assert.equal(given(`<mo>|</mo>${tall}<mo>|</mo>`), "\\left|\\begin{cases} \\frac{1}{2} & x \\\\ 2 & y \\end{cases}\\right|");
+  assert.equal(given(`<mo>(</mo>${table}<mo>,</mo><mn>1</mn><mo>]</mo>`), "(\\begin{cases} 1 & x \\\\ 2 & y \\end{cases}, 1]");
+});

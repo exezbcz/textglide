@@ -85,8 +85,9 @@ function script(base, sub, sup) {
   sup = sup.flatMap((t) => { const inner = scripts.get(t); return inner && !inner.base && !inner.sub.length && inner.sup.every((k) => k === "'") ? inner.sup : [t]; });
   const last = base.pop() ?? "";
   const m = /^script\((.*)\)$/su.exec(last);
-  let old = null;
-  if (m) old = scripts.get(last);
+  let old = m ? scripts.get(last) : null;
+  // The index of a letter that has one already is an index of both. Only primes stand next to a power
+  if (old && ((sub.length && old.sub.length) || (sup.length && old.sup.some((t) => t !== "'")))) old = null;
   const merged = { base: old?.base ?? last, sub: [...(old?.sub ?? []), ...sub], sup: [...(old?.sup ?? []), ...sup] };
   if (!merged.sub.length && !merged.sup.length) return [...base, ...(last ? [last] : [])];
   const key = `script(${merged.base}, _${wrap(merged.sub)}, ^${wrap(merged.sup)})`;
@@ -142,7 +143,8 @@ function keys(node) {
       const under = node.tag === "mover" ? [] : keys(kids[1]);
       const over = node.tag === "mover" ? keys(kids[1]) : node.tag === "munderover" ? keys(kids[2]) : [];
       if (isLimitBase(base)) return script(base, under, over);
-      const inner = stacks.get(base[0]) ?? { base: ({ "⟶": "→", "⟵": "←" })[base[0]] ?? wrap(base), under: [], over: [] };
+      const only = base.length === 1 ? base[0] : "";
+      const inner = stacks.get(only) ?? { base: ({ "⟶": "→", "⟵": "←" })[only] ?? wrap(base), under: [], over: [] };
       const whole = { base: inner.base, under: [...inner.under, ...under], over: [...inner.over, ...over] };
       // An arrow with nothing on it
       if (/^[→←]$/u.test(whole.base) && !whole.under.length && !whole.over.length) return [whole.base === "→" ? "⟶" : "⟵"];
@@ -256,18 +258,25 @@ export function verdict(source, copied) {
   const all = (parts) => parts.flatMap((p) => p.keys).filter((k) => k !== "␣");
   const want = all(expected);
   const got = all(actual);
+  /** What every key stands in. */
+  const places = (parts) => parts.flatMap((p) => p.keys.filter((k) => k !== "␣").map(() => (p.math ? (p.display ? "display" : "line") : "prose")));
+  const wanted = places(expected);
+  // Signs and digits next to a formula in a line may be a part of it, but words are not. A display has only what stands in it
+  const fits = (i, place) =>
+    wanted[i] === place || (place !== "display" && wanted[i] !== "display" && (place === "prose" || !/\p{L}/u.test(want[i].replace(/^[a-z]+:/u, ""))));
   // A formula of several lines may be copied as several formulas
   const displays = (parts) => parts.reduce((n, p) => n + (p.math && p.display ? p.lines : 0), 0);
 
   if (want.length === got.length && want.every((k, i) => k === got[i])) {
-    return displays(expected) === displays(actual) && sameSpaces(expected, actual) ? "correct" : "wrong";
+    return displays(expected) === displays(actual) && places(actual).every((place, i) => fits(i, place)) && sameSpaces(expected, actual) ? "correct" : "wrong";
   }
 
   // Every formula written as LaTeX has to be a true part of the source, in the right order
   let from = 0;
   for (const part of actual) {
     if (!part.math) continue;
-    const at = indexOfRun(want, part.keys, from);
+    let at = indexOfRun(want, part.keys, from);
+    while (at >= 0 && !part.keys.every((_, k) => fits(at + k, part.display ? "display" : "line"))) at = indexOfRun(want, part.keys, at + 1);
     if (at < 0) return "wrong";
     from = at + part.keys.length;
   }

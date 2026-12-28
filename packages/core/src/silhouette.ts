@@ -273,7 +273,8 @@ export function buildHighlightSilhouette(
     }
   }
 
-  boxes.push(...bridges);
+  // One by one: text printed many times over itself has more of them than a call takes
+  for (const bridge of bridges) boxes.push(bridge);
   boxes.sort((a, b) => a.y - b.y);
 
   const ys = [...new Set(boxes.flatMap((r) => [r.y, r.bottom]))].sort((a, b) => a - b);

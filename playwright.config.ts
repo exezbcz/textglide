@@ -19,7 +19,8 @@ export default defineConfig({
     deviceScaleFactor: 1,
     trace: "retain-on-failure",
   },
-  projects: [
+  // The installed Firefox, when it is asked for: `npm run test:e2e:firefox`. It has no `isMobile` or `deviceScaleFactor`.
+  projects: process.env.E2E_FIREFOX ? [{ name: "firefox", use: { browserName: "firefox", channel: "moz-firefox", deviceScaleFactor: undefined } }] : [
     { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1000, height: 900 }, deviceScaleFactor: 1 } },
     { name: "webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1000, height: 900 }, deviceScaleFactor: 1 } },
   ],

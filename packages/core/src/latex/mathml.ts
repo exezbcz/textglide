@@ -72,8 +72,8 @@ const OTHER_VARIANTS = /^(?:bold-(?:script|fraktur|sans-serif)|sans-serif-(?:bol
 const OPENING = "([{⟨⌊⌈";
 const CLOSING = ")]}⟩⌋⌉";
 
-/** A piece of a row: its LaTeX, what kind of symbol it is, and the plain character if it is one. */
-type Piece = { tex: string; kind: Kind; char: string; node?: Node };
+/** A piece of a row: its LaTeX, what kind of symbol it is, and the plain character if it is one. `low` and `high`: what stands there already. */
+type Piece = { tex: string; kind: Kind; char: string; node?: Node; low?: string; high?: string };
 
 const elements = (node: Node) => node.children.filter((c): c is Node => typeof c !== "string");
 const textOf = (node: Node | string): string => (typeof node === "string" ? node : node.children.map(textOf).join(""));
@@ -84,7 +84,8 @@ function letters(text: string, alphabet: Alphabet): string {
   return [...text].reduce((out, ch) => {
     const styled = unstyle(ch);
     const char = ({ "∶": ":", "⟂": "⊥", "∆": "Δ", "µ": "μ", "\u00a0": " ", "‾": "¯" } as Record<string, string>)[ch] ?? ch;
-    return char === " " ? `${out}\\ ` : join(out, styled ? character(...styled) : character(char, alphabet));
+    if (styled && !styled[1]) throw new Unsure(`the style of ${ch}`);
+    return char === " " ? `${out}\\ ` : join(out, styled ? character(styled[0], styled[1]!) : character(char, alphabet));
   }, "");
 }
 
@@ -99,7 +100,8 @@ function readPieces(node: Node): Piece[] {
   };
   const one = (tex: string, kind: Kind = "ord", char = ""): Piece[] => [{ tex, kind, char, node }];
   const token = /^(?:mi|mn|mo|mtext)$/u.test(node.tag);
-  if (!token && node.children.length > kids.length) throw new Unsure("text outside of a symbol");
+  if (/newline$/u.test(node.attrs.get("linebreak") ?? "")) throw new Unsure("two lines");
+  if ((!token || kids.length) && node.children.length > kids.length) throw new Unsure("text outside of a symbol");
   if (token && kids.length) return kids.flatMap(pieces);
   switch (node.tag) {
     case "math": case "mrow": case "mstyle": case "mpadded": case "mtd":
@@ -120,7 +122,7 @@ function readPieces(node: Node): Piece[] {
         return FUNCTIONS.has(text) ? one(commandOf(text), "op", text) : one(`\\mathrm{${name}}`, "ord", name);
       }
       const kind = single ? (symbolOf(text)?.kind ?? "ord") : "ord";
-      if (node.tag === "mo" && single && "|∣‖∥".includes(text) && node.attrs.get("stretchy") !== "true" && node.attrs.get("fence") !== "true" && (node.attrs.get("lspace") || text === "∣")) return one(text === "∥" ? "\\parallel" : "\\mid", "rel", text);
+      if (node.tag === "mo" && single && "|∣‖∥".includes(text) && node.attrs.get("stretchy") !== "true" && node.attrs.get("fence") !== "true" && ((node.attrs.get("lspace") && parseFloat(node.attrs.get("lspace")!) !== 0) || text === "∣")) return one("‖∥".includes(text) ? "\\parallel" : "\\mid", "rel", text);
       return one(letters(text, variant), kind, text);
     }
     case "mtext": {
@@ -142,9 +144,11 @@ function readPieces(node: Node): Piece[] {
       const parts = need(node.tag === "msubsup" ? 3 : 2);
       const [low, high] = node.tag === "msup" ? ["", parts[1]] : [parts[1], parts[2] ?? ""];
       const base = pieces(kids[0]);
-      const tex = base.length === 1 && !/[_^]/u.test(parts[0]) ? parts[0] : `{${parts[0]}}`;
       const primes = /^(?:\\prime ?)+$/u.test(high) ? "'".repeat(high.match(/prime/gu)!.length) : "";
-      return one(`${tex}${primes}${sub(low)}${primes ? "" : sup(high)}`, base.length === 1 ? base[0].kind : "ord");
+      // A prime is an exponent too, and there can only be one. More primes just follow it
+      const taken = /[_^]/u.test(parts[0]) || (parts[0].endsWith("'") && high && !primes);
+      const tex = base.length === 1 && !taken ? parts[0] : `{${parts[0]}}`;
+      return [{ ...one(`${tex}${primes}${sub(low)}${primes ? "" : sup(high)}`, base.length === 1 ? base[0].kind : "ord")[0], low: low || base[0]?.low, high: high || base[0]?.high }];
     }
     case "munder": case "mover": case "munderover": {
       if (kids.length !== (node.tag === "munderover" ? 3 : 2)) fail(node.tag);
@@ -163,14 +167,15 @@ function readPieces(node: Node): Piece[] {
       const parts = [inner, ...kids.slice(1).map((k) => row([k]))];
       const [low, high] = node.tag === "mover" ? ["", parts[1]] : [parts[1], parts[2] ?? ""];
       const kind = base.length === 1 ? base[0].kind : "ord";
-      if ((base.length === 1 && kind === "op") || /^\\(?:over|under)brace\{/u.test(parts[0])) {
-        return one(`${parts[0]}${sub(low)}${sup(high)}`, kind);
-      }
-      if (base.length && base.every((b) => /^\\mathrm\{/u.test(b.tex) && b.char)) return one(`\\operatorname*{${base.map((b) => b.char).join("\\,")}}${sub(low)}${sup(high)}`, "op");
+      // There is one place on each side. What comes on top of a label goes around both
+      const taken = base.some((b) => (b.low && low) || (b.high && high));
+      const labelled = (tex: string, kind: Kind) => [{ ...one(`${tex}${sub(low)}${sup(high)}`, kind)[0], low: low || base[0]?.low, high: high || base[0]?.high }];
+      if (!taken && base.length === 1 && (kind === "op" || /^\\(?:over|under)brace\{/u.test(parts[0]))) return labelled(parts[0], kind);
+      if (base.length && base.every((b) => /^\\mathrm\{(?:[a-zA-Z]|\\,)+\}$/u.test(b.tex))) return labelled(`\\operatorname*{${base.map((b) => b.tex.slice(8, -1)).join("\\,")}}`, "op");
       let tex = parts[0];
       if (high) tex = `\\overset{${high}}{${tex}}`;
       if (low) tex = `\\underset{${low}}{${tex}}`;
-      return one(tex, kind);
+      return one(tex, kind === "op" ? "ord" : kind);
     }
     case "mfenced": {
       const [open, close] = [node.attrs.get("open") ?? "(", node.attrs.get("close") ?? ")"];
@@ -183,7 +188,10 @@ function readPieces(node: Node): Piece[] {
       if (["columnlines", "rowlines", "frame"].some((name) => /solid|dashed/u.test(node.attrs.get(name) ?? ""))) throw new Unsure("a table with lines");
       const rows = kids.map((tr) => {
         if (tr.tag !== "mtr") throw new Unsure(tr.tag);
-        return elements(tr).map((td) => (td.tag === "mtd" ? row([td]) : fail(td.tag)));
+        return elements(tr).map((td) => {
+          if (td.tag !== "mtd" || ["rowspan", "columnspan", "colspan"].some((name) => (td.attrs.get(name) ?? "1").trim() !== "1")) fail(td.tag);
+          return row([td]);
+        });
       });
       return one(texRows(rows.map((r) => r.join(" & "))), "inner", "table");
     }
@@ -198,31 +206,42 @@ function fail(tag: string): never {
 
 /** Pieces side by side, with their brackets matched to tables and tall contents. */
 function row(nodes: readonly Node[]): string {
+  const ENVIRONMENTS: Record<string, string> = { "()": "pmatrix", "[]": "bmatrix", "{}": "Bmatrix", "||": "vmatrix", "‖‖": "Vmatrix" };
   const list = nodes.flatMap(pieces);
   const table = (i: number, env: string) => `\\begin{${env}} ${list[i].tex} \\end{${env}}`;
+  // First the brackets of the tables, which are no partners for the ones around them
+  for (let i = 1; i + 1 < list.length; i++) {
+    const [before, after] = [list[i - 1].char, list[i + 1].char];
+    // A relation, or a bar as small as the letter beside it, belongs to something else
+    const other = [list[i - 1], list[i + 1]].some((p) => p.kind === "rel" || ("|‖".includes(p.char) && p.node?.attrs.get("stretchy") === "false"));
+    const env = list[i].char === "table" && before && after && !other && ENVIRONMENTS[before + after];
+    if (env) list.splice(--i, 3, { tex: table(i + 1, env), kind: "inner", char: "" });
+  }
   const pairs = new Map<number, string>();
   const open: number[] = [];
+  // Braces before a table that nothing closes
+  const cases = new Set<number>();
   list.forEach(({ char }, i) => {
     const bar = char && "|‖∣∥".includes(char) && list[i].kind !== "rel";
-    if (char && (OPENING.includes(char) || (bar && list[open.at(-1) ?? -1]?.char !== char))) open.push(i);
-    else if (char && (CLOSING.includes(char) || bar) && open.length) {
-      const from = open.pop()!;
+    // They stay open: a bracket closes the one around them
+    let from = open.filter((k) => !cases.has(k)).at(-1) ?? -1;
+    if (char === "}" && list[from]?.char !== "{") from = open.filter((k) => cases.has(k)).at(-1) ?? from;
+    if (char && (OPENING.includes(char) || (bar && list[from]?.char !== char))) {
+      open.push(i);
+      if (char === "{" && list[i + 1]?.char === "table") cases.add(i);
+    } else if (char && (CLOSING.includes(char) || bar) && from >= 0) {
+      open.splice(open.indexOf(from));
+      if (char === "}") cases.delete(from);
       if (list.slice(from + 1, i).some((p) => /\\(?:frac|genfrac|sum|prod|int|begin|binom|sqrt)/u.test(p.tex))) pairs.set(from, "\\left").set(i, "\\right");
     }
   });
-  const ENVIRONMENTS: Record<string, string> = { "()": "pmatrix", "[]": "bmatrix", "{}": "Bmatrix", "||": "vmatrix", "‖‖": "Vmatrix" };
   let out = "";
   for (let i = 0; i < list.length; i++) {
     const { tex, kind, char } = list[i];
     const [inside, after] = [list[i + 1], list[i + 2]];
-    if (inside?.char === "table" && (OPENING.includes(char || "?") || "|‖∣∥".includes(char || "?"))) {
-      const env = ENVIRONMENTS[char + (after?.char ?? "")];
-      if (env) {
-        out = join(out, table(i + 1, env));
-        i += 2;
-        continue;
-      }
-      if (char === "{" && !after) return join(out, table(i + 1, "cases"));
+    if (cases.has(i)) {
+      out = join(out, table(++i, "cases"));
+      continue;
     }
     if (char === "(" && inside?.char === "atop" && after?.char === ")") {
       out = join(out, inside.tex.replace("\\genfrac{}{}{0pt}{}", "\\binom"));

@@ -56,14 +56,31 @@ class FakeCanvas {
 
 class FakeOffscreenCanvas {
   source: FakeCanvas | null = null;
+  readonly width: number;
+  readonly height: number;
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
   getContext() {
     return {
       drawImage: (source: FakeCanvas) => {
         this.source = source;
       },
+      /** The page at the size that is asked for, each pixel from the nearest one of the page. */
       getImageData: () => {
+        const { pixels } = this.source!;
         this.source!.reads++;
-        return { data: this.source!.pixels.slice() };
+        largestRead = Math.max(largestRead, this.width * this.height);
+        if (this.width === W && this.height === H) return { data: pixels.slice() };
+        const data = new Uint8ClampedArray(this.width * this.height * 4);
+        for (let y = 0; y < this.height; y++) {
+          for (let x = 0; x < this.width; x++) {
+            const from = (Math.floor((y / this.height) * H) * W + Math.floor((x / this.width) * W)) * 4;
+            data.set(pixels.subarray(from, from + 4), (y * this.width + x) * 4);
+          }
+        }
+        return { data };
       },
     };
   }
@@ -72,9 +89,11 @@ class FakeOffscreenCanvas {
 const scope = globalThis as { OffscreenCanvas?: unknown };
 const realOffscreen = scope.OffscreenCanvas;
 let clock = 1000;
+let largestRead = 0;
 
 beforeEach(() => {
   clock = 1000;
+  largestRead = 0;
   scope.OffscreenCanvas = FakeOffscreenCanvas;
   mock.method(performance, "now", () => clock);
 });
@@ -107,6 +126,16 @@ test("black on white: hugs the bracket", () => {
   assert.ok(leftGrowth(withBracket) >= MATH.x - BRACKET_X);
 });
 
+test("at a high zoom the page is read no finer than it has to be, and the bracket is found just the same", () => {
+  for (const zoom of [1, 3, 8]) {
+    const canvas = new FakeCanvas().fill(WHITE).text(BLACK, PROSE).text(BLACK, MATH).bracket(BLACK, BRACKET_X, 200, 24);
+    const [out] = expandRectsToVectorInk([norm(MATH)], canvas.el, { width: W * zoom, height: H * zoom }, layoutOf([PROSE, MATH]));
+    const growth = MATH.x - out.x * W;
+    assert.ok(growth >= MATH.x - BRACKET_X && growth < MATH.x - BRACKET_X + 8, `${growth} px at ${zoom}×`);
+    assert.ok(largestRead <= 1_010_000, `${largestRead} pixels at ${zoom}×`);
+  }
+});
+
 test("black on white: the mask matches the fixed dark-neutral rule exactly", () => {
   const canvas = new FakeCanvas().fill(WHITE);
   // Every grey level plus a spread of tints around both thresholds.
@@ -117,6 +146,15 @@ test("black on white: the mask matches the fixed dark-neutral rule exactly", () 
     const rgb = canvas.pixels.subarray(p * 4, p * 4 + 3);
     const max = Math.max(...rgb);
     assert.equal(bits[p], max < 190 && max - Math.min(...rgb) < 45 ? 1 : 0, `rgb(${rgb})`);
+  }
+});
+
+test("rules at any even distance are not taken for the paper", () => {
+  for (const every of [5, 7, 11, 13, 17, 19, 23, 33]) {
+    const [w, h] = [every * 20, 340];
+    const data = new Uint8ClampedArray(w * h * 4).fill(255);
+    for (let i = 0; i < w * h; i += every) data.set([0, 0, 0, 255], i * 4);
+    assert.deepEqual(classifyInkPixels(data, w, h, []).paper, [255, 255, 255], `every ${every} pixels`);
   }
 });
 
@@ -153,16 +191,16 @@ test("coloured border: ignored without text of that colour beside it", () => {
 
 test("half-painted page: provisional, then hugs once painting completes", () => {
   const canvas = new FakeCanvas().fill(WHITE).text(BLACK, PROSE);
-  assert.deepEqual(inkMaskState(canvas.el), { revision: 0, provisional: false });
+  assert.deepEqual(inkMaskState(canvas.el), { revision: 0, retryAt: Infinity });
   assert.equal(leftGrowth(canvas), 0);
-  assert.deepEqual(inkMaskState(canvas.el), { revision: 1, provisional: true });
+  assert.deepEqual(inkMaskState(canvas.el), { revision: 1, retryAt: clock + 120 });
 
   canvas.text(BLACK, MATH).bracket(BLACK, BRACKET_X, 200, 24);
   const layout = layoutOf([PROSE, MATH]);
   // The layout version is part of the cache key, so reuse one layout to test the retry itself.
   getVectorInkMask(canvas.el, SIZE, layout);
   const { revision } = inkMaskState(canvas.el);
-  assert.equal(inkMaskState(canvas.el).provisional, false);
+  assert.equal(inkMaskState(canvas.el).retryAt, Infinity);
   clock += 60_000;
   getVectorInkMask(canvas.el, SIZE, layout);
   assert.equal(inkMaskState(canvas.el).revision, revision, "a complete mask is final");
@@ -183,25 +221,31 @@ test("half-painted page: rebuilds are throttled between attempts", () => {
   clock += 100;
   const [out] = expandRectsToVectorInk(rect, canvas.el, SIZE, layout);
   assert.ok(MATH.x - out.x * W >= MATH.x - BRACKET_X);
-  assert.deepEqual(inkMaskState(canvas.el), { revision: 2, provisional: false });
+  assert.deepEqual(inkMaskState(canvas.el), { revision: 2, retryAt: Infinity });
 });
 
 test("unpainted canvas is provisional", () => {
   const canvas = new FakeCanvas();
   getVectorInkMask(canvas.el, SIZE, layoutOf([PROSE, MATH]));
-  assert.equal(inkMaskState(canvas.el).provisional, true);
+  assert.equal(inkMaskState(canvas.el).retryAt, clock + 120);
 });
 
-test("ink-less text settles after a bounded number of rebuilds", () => {
-  // An invisible OCR layer: text runs everywhere, no ink under any of them.
+test("text without ink is read ever more rarely, and a page painted late is still found", () => {
+  // An invisible OCR layer looks like a page that is not painted yet: text runs everywhere, no ink under any of them.
   const canvas = new FakeCanvas().fill(WHITE);
   const layout = layoutOf([PROSE, MATH]);
-  for (let i = 0; i < 1000; i++) {
-    getVectorInkMask(canvas.el, SIZE, layout);
-    clock += 100;
-  }
-  assert.ok(canvas.reads > 1 && canvas.reads <= 8, `${canvas.reads} readbacks`);
-  assert.deepEqual(inkMaskState(canvas.el), { revision: canvas.reads, provisional: false });
+  const pass = (ms: number) => {
+    for (const until = clock + ms; clock < until; clock += 100) getVectorInkMask(canvas.el, SIZE, layout);
+  };
+  pass(100_000);
+  assert.ok(canvas.reads > 1 && canvas.reads <= 11, `${canvas.reads} readbacks`);
+  assert.ok(inkMaskState(canvas.el).retryAt < Infinity);
+
+  canvas.text(BLACK, PROSE).text(BLACK, MATH).bracket(BLACK, BRACKET_X, 200, 24);
+  pass(110_000);
+  assert.equal(inkMaskState(canvas.el).retryAt, Infinity);
+  const [out] = expandRectsToVectorInk([norm(MATH)], canvas.el, SIZE, layout);
+  assert.ok(MATH.x - out.x * W >= MATH.x - BRACKET_X);
 });
 
 test("one ink-less run early on a finished page does not look unfinished", () => {
@@ -209,10 +253,10 @@ test("one ink-less run early on a finished page does not look unfinished", () =>
   const canvas = new FakeCanvas().fill(WHITE);
   boxes.forEach((b, i) => i !== 2 && canvas.text(BLACK, b));
   getVectorInkMask(canvas.el, SIZE, layoutOf(boxes));
-  assert.equal(inkMaskState(canvas.el).provisional, false);
+  assert.equal(inkMaskState(canvas.el).retryAt, Infinity);
 });
 
 test("inkMaskState tolerates a missing canvas", () => {
-  assert.deepEqual(inkMaskState(null), { revision: 0, provisional: false });
-  assert.deepEqual(inkMaskState(undefined), { revision: 0, provisional: false });
+  assert.deepEqual(inkMaskState(null), { revision: 0, retryAt: Infinity });
+  assert.deepEqual(inkMaskState(undefined), { revision: 0, retryAt: Infinity });
 });
