@@ -11,14 +11,14 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://ondrejpulc.com/textglide" />
     <meta property="og:title" content="textglide: clean text selection for PDF.js" />
-    <meta property="og:description" content="textglide takes over text selection in PDF.js. It is free, open source, and 40 KB." />
+    <meta property="og:description" content="textglide takes over text selection in PDF.js. It is free, open source, and 43 KB." />
     <meta property="og:image" content="https://ondrejpulc.com/textglide/card-2.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="The same page selected twice: PDF.js paints 76 overlapping boxes, textglide paints one smooth shape" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href="/fonts/GeistSans.woff2" as="font" type="font/woff2" crossorigin />
-    <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareSourceCode", "@id": "https://ondrejpulc.com/textglide#code", "name": "textglide", "description": "textglide is a free, open source add-on that takes over text selection in PDF.js.", "url": "https://ondrejpulc.com/textglide", "codeRepository": "https://github.com/exezbcz/textglide", "programmingLanguage": "TypeScript", "runtimePlatform": "Web browser", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "author": {"@type": "Person", "name": "Ondřej Pulc", "url": "https://ondrejpulc.com"}}, {"@type": "FAQPage", "@id": "https://ondrejpulc.com/textglide#questions", "mainEntity": [{"@type": "Question", "name": "What is textglide?", "acceptedAnswer": {"@type": "Answer", "text": "textglide is a free, MIT-licensed JavaScript and TypeScript add-on for PDF.js text selection. It has no dependencies and adds 40 KB min+gzip."}}, {"@type": "Question", "name": "Why does PDF.js text selection look broken?", "acceptedAnswer": {"@type": "Answer", "text": "PDF.js puts invisible text over the page for the browser to select. That breaks equations into boxes, stalls in blank space, and keeps line breaks."}}, {"@type": "Question", "name": "Does textglide replace PDF.js?", "acceptedAnswer": {"@type": "Answer", "text": "No, PDF.js still draws the pages and textglide only takes over selection. Call attachTextglide(pdfViewer), or createPdfSelection for custom pages."}}, {"@type": "Question", "name": "Which browsers and PDF.js versions are tested?", "acceptedAnswer": {"@type": "Answer", "text": "textglide is tested with PDF.js 6.5 in Chromium, WebKit and Firefox, and with 5.7 for older installs. It has not been tested on real phones."}}, {"@type": "Question", "name": "What about scanned PDFs and formulas?", "acceptedAnswer": {"@type": "Answer", "text": "Scanned PDFs need an OCR text layer before textglide can select them. Formulas copy as plain characters, or as LaTeX if you add textglide/latex."}}]}]}</script>
+    <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareSourceCode", "@id": "https://ondrejpulc.com/textglide#code", "name": "textglide", "description": "textglide is a free, open source add-on that takes over text selection in PDF.js.", "url": "https://ondrejpulc.com/textglide", "codeRepository": "https://github.com/exezbcz/textglide", "programmingLanguage": "TypeScript", "runtimePlatform": "Web browser", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "author": {"@type": "Person", "name": "Ondřej Pulc", "url": "https://ondrejpulc.com"}}, {"@type": "FAQPage", "@id": "https://ondrejpulc.com/textglide#questions", "mainEntity": [{"@type": "Question", "name": "What is textglide?", "acceptedAnswer": {"@type": "Answer", "text": "textglide is a free, MIT-licensed JavaScript and TypeScript add-on for PDF.js text selection. It has no dependencies and adds 43 KB min+gzip."}}, {"@type": "Question", "name": "Why does PDF.js text selection look broken?", "acceptedAnswer": {"@type": "Answer", "text": "PDF.js puts invisible text over the page for the browser to select. That breaks equations into boxes, stalls in blank space, and keeps line breaks."}}, {"@type": "Question", "name": "Does textglide replace PDF.js?", "acceptedAnswer": {"@type": "Answer", "text": "No, PDF.js still draws the pages and textglide only takes over selection. Call attachTextglide(pdfViewer), or createPdfSelection for custom pages."}}, {"@type": "Question", "name": "Which browsers and PDF.js versions are tested?", "acceptedAnswer": {"@type": "Answer", "text": "textglide is tested with PDF.js 6.5 in Chromium, WebKit and Firefox, and with 5.7 for older installs. Selecting by touch was tried in the iPhone simulator and an Android emulator, but not on real phones yet."}}, {"@type": "Question", "name": "What about scanned PDFs and formulas?", "acceptedAnswer": {"@type": "Answer", "text": "Scanned PDFs need an OCR text layer before textglide can select them. Formulas copy as plain characters, or as LaTeX if you add textglide/latex."}}]}]}</script>
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
@@ -243,8 +243,8 @@ attachTextglide(pdfViewer);</code></pre>
 
         <section id="cost" class="mt-28 grid items-start gap-x-10 gap-y-6 md:grid-cols-2">
           <div>
-            <h2>40 KB, and up to 67% less work</h2>
-            <p class="prose-quiet mt-3">It adds 40 KB (min+gzip) and no dependencies. PDF.js is about 570 KB.</p>
+            <h2>43 KB, and up to 67% less work</h2>
+            <p class="prose-quiet mt-3">It adds 43 KB (min+gzip) and no dependencies. PDF.js is about 570 KB.</p>
             <p class="prose-quiet">The more text on a page, the more a drag saves. On short pages it costs about the same. <a class="link" href="https://github.com/exezbcz/textglide/tree/main/bench">How it was measured</a></p>
           </div>
           <div class="shell">
@@ -284,7 +284,7 @@ attachTextglide(pdfViewer);</code></pre>
             <div class="panel divide-y px-5 py-1">
               <div class="py-4">
                 <h3>What is textglide?</h3>
-                <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">textglide is a free, MIT-licensed JavaScript and TypeScript add-on for PDF.js text selection. It has no dependencies and adds 40 KB min+gzip.</p>
+                <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">textglide is a free, MIT-licensed JavaScript and TypeScript add-on for PDF.js text selection. It has no dependencies and adds 43 KB min+gzip.</p>
               </div>
               <div class="py-4">
                 <h3>Why does PDF.js text selection look broken?</h3>
@@ -296,7 +296,7 @@ attachTextglide(pdfViewer);</code></pre>
               </div>
               <div class="py-4">
                 <h3>Which browsers and PDF.js versions are tested?</h3>
-                <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">textglide is tested with PDF.js 6.5 in Chromium, WebKit and Firefox, and with 5.7 for older installs. It has not been tested on real phones.</p>
+                <p class="mt-1 text-[15px] leading-normal text-pretty text-muted-foreground">textglide is tested with PDF.js 6.5 in Chromium, WebKit and Firefox, and with 5.7 for older installs. Selecting by touch was tried in the iPhone simulator and an Android emulator, but not on real phones yet.</p>
               </div>
               <div class="py-4">
                 <h3>What about scanned PDFs and formulas?</h3>

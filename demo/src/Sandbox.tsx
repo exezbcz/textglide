@@ -26,19 +26,31 @@ export function Sandbox() {
   const scrolling = useRef<HTMLDivElement | null>(null);
   const touched = useRef(false);
   const plain = useRef<HTMLElement | null>(null); // the text layer of PDF.js
+  const onScreen = useRef<Sample | File | null>(null);
+
+  const open = (next: Sample | File) => {
+    setError("");
+    setSource(next);
+  };
 
   useEffect(() => {
+    if (source === onScreen.current) return;
     let stale = false;
     touched.current = false;
-    setError("");
     const load = typeof source === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${source}`) : source.arrayBuffer().then(loadPdfFromBytes);
     load.then(
       (doc) => {
         if (stale) return void doc.destroy();
         for (const pane of [left.current, right.current]) pane?.scrollTo(0, 0);
+        onScreen.current = source;
         setPdf({ doc, source });
       },
-      () => !stale && setError("That file could not be opened. Is it a PDF without a password?"),
+      () => {
+        if (stale) return;
+        setError(`${typeof source === "string" ? source : source.name} could not be opened. Is it a PDF without a password?`);
+        // The tab names what is on screen, and that is still the PDF from before
+        if (onScreen.current) setSource(onScreen.current);
+      },
     );
     return () => void (stale = true);
   }, [source]);
@@ -79,7 +91,7 @@ export function Sandbox() {
         e.preventDefault();
         setDropping(false);
         const file = e.dataTransfer.files[0];
-        if (file) setSource(file);
+        if (file) open(file);
       }}
     >
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-2">
@@ -87,7 +99,7 @@ export function Sandbox() {
           <SegmentedControl
             label="Sample PDF"
             value={typeof source === "string" ? source : null}
-            onChange={setSource}
+            onChange={open}
             options={(Object.keys(SAMPLES) as Sample[]).map((file) => ({ value: file, label: SAMPLES[file].label }))}
           />
           <label className={cn("button-quiet has-focus-visible:outline-2 max-[359px]:hidden", typeof source !== "string" && "text-foreground")} title="The file stays on your computer">
@@ -97,7 +109,7 @@ export function Sandbox() {
               className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) setSource(file);
+                if (file) open(file);
                 e.target.value = "";
               }}
             />
@@ -111,16 +123,23 @@ export function Sandbox() {
         </Shell>
       </div>
 
-      <div className="flex min-h-0 flex-1 gap-3" onPointerDownCapture={() => (touched.current = true)}>
+      <div
+        className="relative flex min-h-0 flex-1 gap-3"
+        onPointerDownCapture={() => {
+          touched.current = true;
+          setError("");
+        }}
+      >
         <PdfPane side="pdfjs" pdf={pdf?.doc ?? null} scrollerRef={left} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "pdfjs" && "max-md:hidden")} />
         <PdfPane side="textglide" pdf={pdf?.doc ?? null} scrollerRef={right} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "textglide" && "max-md:hidden")} />
+        {/* At the top, right below the tabs: the panes can be higher than the window */}
+        {error && (
+          <p role="alert" className="absolute top-3 left-1/2 z-10 w-max max-w-[90%] -translate-x-1/2 rounded-[18px] bg-foreground px-4 py-2 text-center text-[13px] wrap-anywhere text-white">
+            {error}
+          </p>
+        )}
       </div>
 
-      {error && (
-        <p role="alert" className="absolute bottom-6 left-1/2 w-max max-w-[90%] -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-[13px] text-white">
-          {error}
-        </p>
-      )}
       {dropping && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[20px] bg-surface/90 text-[15px] font-medium shadow-[inset_0_0_0_2px_var(--brand)]">
           Drop your PDF. It stays on your computer.
