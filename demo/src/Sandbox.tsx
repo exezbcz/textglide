@@ -25,6 +25,7 @@ export function Sandbox() {
   const right = useRef<HTMLDivElement>(null);
   const scrolling = useRef<HTMLDivElement | null>(null);
   const touched = useRef(false);
+  const plain = useRef<HTMLElement | null>(null); // the text layer of PDF.js
 
   useEffect(() => {
     let stale = false;
@@ -49,7 +50,9 @@ export function Sandbox() {
     (layer: HTMLElement, controller: PdfSelectionController | null) => {
       if (!shown || touched.current) return;
       if (controller) selectWithTextglide(controller, shown);
-      else selectWithBrowser(layer, shown);
+      else plain.current = layer;
+      // The browser has one selection for the whole page, and textglide has just taken it. PDF.js shows nothing without it
+      if (plain.current?.isConnected) selectWithBrowser(plain.current, shown);
     },
     [shown],
   );

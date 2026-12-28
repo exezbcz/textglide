@@ -1,4 +1,5 @@
 import "./site.css";
+import { copyDemo } from "./copyDemo";
 
 /** Vercel counts visits on ondrejpulc.com. Copies of the page elsewhere, such as github.io, have no counter to load. */
 if (/(^|\.)ondrejpulc\.com$/.test(location.hostname)) {
@@ -37,6 +38,10 @@ for (const video of document.querySelectorAll("video")) {
 document.addEventListener("visibilitychange", play);
 document.addEventListener("pointerup", play);
 document.addEventListener("touchend", play);
+calm.addEventListener("change", () => {
+  if (calm.matches) for (const video of onScreen) video.pause();
+  else play();
+});
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
   const label = button.querySelector(".copy-label")!;
@@ -51,6 +56,8 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
     }, 1500);
   });
 }
+
+copyDemo(document.querySelector<HTMLElement>("#copy-demo")!, [...document.querySelectorAll<HTMLButtonElement>("[data-show]")]);
 
 /** One black GitHub button on screen at a time: the hero's, then the navbar's once the hero's has scrolled under it. */
 const navGithub = document.querySelector("#nav-github")!;
