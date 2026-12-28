@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-28)
 
 - New and experimental: `textglide/latex` copies formulas as LaTeX. It is off unless you import it. A formula it does not fully understand still copies as characters, and some come out wrong: 2.5% in 20 papers it had never seen.
 - Boxes that stand side by side on a form are read one after the other where their text wraps. A drag in such a box no longer takes in the text of the one next to it.

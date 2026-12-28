@@ -1,6 +1,6 @@
 {
   "name": "textglide",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Clean text selection for PDF.js: one clean outline around text, columns and equations, and text that copies as paragraphs. No dependencies.",
   "license": "MIT",
   "author": {
