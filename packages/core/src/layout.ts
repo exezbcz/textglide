@@ -212,6 +212,50 @@ function holdsFigures(runs: readonly InternalRun[], words: readonly InternalRun[
   });
 }
 
+/** A capital or a number, but not that of a list: "1. Solve", "a) Solve". */
+const CELL_RE = /^\s*(?:\p{Lu}|\p{N}(?!\p{N}*[.)]\s))/u;
+
+/**
+ * The least pitch of the rows of a table, in letter heights. Text is set at up to 1.25 times its size, and a browser
+ * measures letters up to a sixth higher than that, for it rounds their boxes to whole pixels.
+ */
+const ROW_PITCH = 1.25;
+
+/**
+ * Whether the two sides are the rows of a table of words. Each line of one has its line on the other, starts like a cell,
+ * ends without a stop and stands clear of the next one, which lists and names side by side don't. Neither do two forms
+ * to sign, with the same words on both sides.
+ */
+function holdsRows(left: readonly InternalRun[], right: readonly InternalRun[], medianEm: number): boolean {
+  const sides: Array<Array<{ middle: number; text: string }>> = [];
+  for (const runs of [left, right]) {
+    // Text goes on in the next line, mostly with a small letter: not worth joining
+    const edge = runs.reduce((x, run) => Math.min(x, run.rect.x), Infinity) + medianEm * 0.5;
+    if (runs.some((run) => run.rect.x < edge && !CELL_RE.test(run.text))) return false;
+    const lines = buildProvisionalLines(runs, medianEm);
+    // Cells are as long as their words. Lines that end at the same edge are those of a column
+    const end = lines.reduce((x, { box }) => Math.max(x, rectRight(box)), 0) - medianEm;
+    if (lines.filter(({ box }) => rectRight(box) > end).length > lines.length / 2) return false;
+    sides.push(
+      lines
+        .map((line) => ({ middle: line.box.y + line.box.height / 2, text: line.runs.sort((a, b) => a.rect.x - b.rect.x).map((run) => run.text).join(" ").trim() }))
+        .sort((a, b) => a.middle - b.middle),
+    );
+  }
+  const [few, many] = sides.sort((a, b) => a.length - b.length);
+  if (few.length < 4 || few.length < many.length * 0.75) return false;
+  if (many.some(({ middle }, i) => i > 0 && middle - many[i - 1].middle < medianEm * ROW_PITCH)) return false;
+  const cells = sides.flat();
+  if (!cells.every(({ text }) => CELL_RE.test(text)) || cells.filter(({ text }) => /[,;:.!?\-\u2013\u2014]$/u.test(text)).length > cells.length / 3) return false;
+  let [next, same] = [0, 0];
+  for (const cell of few) {
+    while (next < many.length && many[next].middle < cell.middle - medianEm * 0.3) next++;
+    if (next === many.length || many[next].middle > cell.middle + medianEm * 0.3) return false;
+    if (many[next].text === cell.text) same++;
+  }
+  return same < few.length / 2;
+}
+
 function findColumnCut(runs: readonly InternalRun[], medianEm: number): number | null {
   if (runs.length < 6) return null;
   const bounds = unionRects(runs.map((r) => r.rect));
@@ -252,7 +296,7 @@ function findColumnCut(runs: readonly InternalRun[], medianEm: number): number |
 
     const yOverlap = overlap1d(leftBox.y, rectBottom(leftBox), rightBox.y, rectBottom(rightBox));
     if (yOverlap < medianEm * 2.0) continue;
-    if (holdsFigures(rightRuns, leftRuns, medianEm) || holdsFigures(leftRuns, rightRuns, medianEm)) continue;
+    if (holdsFigures(rightRuns, leftRuns, medianEm) || holdsFigures(leftRuns, rightRuns, medianEm) || holdsRows(leftRuns, rightRuns, medianEm)) continue;
 
     const balance = Math.min(leftBox.width, rightBox.width) / Math.max(leftBox.width, rightBox.width);
     const score = gap * (0.5 + balance);
@@ -753,8 +797,12 @@ function readByRows(line: InternalRun[], medianEm: number, letterOf: ReadonlyMap
 
 const middleOf = ({ rect }: InternalRun) => rect.x + rect.width / 2;
 
+/** How much more than the usual distance of two lines is between two paragraphs, or below a heading. */
+const PARAGRAPH_SPACE = 0.27;
+
 /** At least two words. */
 const PROSE_RE = /\p{L}{2,}\s+\p{L}{2,}/u;
+const WORD_RE = /\p{L}{3,}/u;
 
 /**
  * Baseline-first line clustering:
@@ -824,9 +872,13 @@ function clusterBlockLines(
   const inlineEnd = (r: InternalRun) => (vertical ? rectBottom(r.rect) : rectRight(r.rect));
   const inlineGap = (a: InternalRun, b: InternalRun) => Math.max(inlineStart(a) - inlineEnd(b), inlineStart(b) - inlineEnd(a), 0);
   const waiting = new Set<InternalRun>();
+  /** A sign, and words on the line that it belongs to. */
+  const homeOf = new Map<InternalRun, InternalRun>();
 
   type LineCluster = {
     runs: InternalRun[];
+    /** Those with a word in them. */
+    words: InternalRun[];
     crossStart: number;
     crossEnd: number;
     anchorHeight: number;
@@ -872,6 +924,27 @@ function clusterBlockLines(
       }
     }
 
+    // A raised sign, such as the wedge of an exterior power, can be nearer to the line above than to its own. It has no
+    // place there when it lies over a word, unlike an index, and then it waits for the words that it stands beside
+    const home = homeOf.get(run);
+    if (home) bestCluster = clusters.find((cluster) => cluster.words.includes(home)) ?? bestCluster;
+    else if (bestCluster && onLine && cSize >= medianEm * 0.85 && !WORD_RE.test(run.text)) {
+      const crossMid = (r: InternalRun) => (vertical ? r.rect.x : r.rect.y) + crossSize(r) / 2;
+      const over = bestCluster.words.find(
+        (word) => cMid - crossMid(word) > medianEm * 0.3 && inlineStart(word) < inlineStart(run) - medianEm * 0.15 && inlineEnd(word) > inlineEnd(run) + medianEm * 0.15,
+      );
+      for (let k = index + 1; over && k < sorted.length; k++) {
+        if (crossMid(sorted[k]) - crossSize(sorted[k]) / 2 > cEnd) break;
+        if (crossMid(sorted[k]) - crossMid(over) < medianEm || inlineGap(sorted[k], run) > medianEm * 0.6 || !PROSE_RE.test(sorted[k].text)) continue;
+        homeOf.set(run, sorted[k]);
+        break;
+      }
+      if (homeOf.has(run)) {
+        sorted.push(run);
+        continue;
+      }
+    }
+
     // A small number between two close lines, such as the mark of a footnote, belongs to the nearer one. When that is
     // the lower one, it waits for its words. It stands beside them, and an index of the line above can lie over them
     if (bestCluster && !onLine && !waiting.has(run)) {
@@ -893,7 +966,10 @@ function clusterBlockLines(
     }
 
     if (bestCluster) {
-      bestCluster.runs.push(run);
+      // In front of the words that it has waited for: both can start at the same place
+      const at = home ? bestCluster.runs.indexOf(home) : -1;
+      bestCluster.runs.splice(at < 0 ? bestCluster.runs.length : at, 0, run);
+      if (WORD_RE.test(run.text)) bestCluster.words.push(run);
       if (cSize <= medianEm * 1.8) {
         bestCluster.crossStart = Math.min(bestCluster.crossStart, cStart);
         bestCluster.crossEnd = Math.max(bestCluster.crossEnd, cEnd);
@@ -901,6 +977,7 @@ function clusterBlockLines(
     } else {
       clusters.push({
         runs: [run],
+        words: WORD_RE.test(run.text) ? [run] : [],
         crossStart: cStart,
         crossEnd: cEnd,
         anchorHeight: Math.min(cSize, medianEm * 1.8),
@@ -945,7 +1022,7 @@ function clusterBlockLines(
     if (best) {
       best.runs.push(tall);
     } else {
-      clusters.push({ runs: [tall], crossStart: cStart, crossEnd: cEnd, anchorHeight: medianEm });
+      clusters.push({ runs: [tall], words: [], crossStart: cStart, crossEnd: cEnd, anchorHeight: medianEm });
       centerlines.push(cMid);
     }
   }
@@ -1251,6 +1328,19 @@ export function buildPageLayout(
 
     let curParaLineIds: number[] = [];
     let curParaRunIndices: number[] = [];
+    /** How far the middle of the large letters of each line is below that of the line before, and the blank space between. */
+    const steps = lineGroups.map((line, i) => {
+      if (!i || block.vertical) return { pitch: 0, gap: 0 };
+      const [above, here] = [lineGroups[i - 1], line].map((runs) => {
+        const box = unionRects(runs.map((r) => r.rect));
+        const large = runs.filter((r) => !r.hanging && r.rect.height >= medianEm * 0.85);
+        return { box, middle: median((large.length ? large : runs).map(({ rect }) => rect.y + rect.height / 2), 0) };
+      });
+      return { pitch: here.middle - above.middle, gap: here.box.y - rectBottom(above.box) };
+    });
+    // Headings and displayed equations only make it larger, and on a short page they are half of the lines
+    const usually = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 3)] ?? 0;
+    const usual = { pitch: usually(steps.slice(1).map((s) => s.pitch)), gap: usually(steps.slice(1).map((s) => s.gap)) };
     let prevLineRect: NormalizedRect | null = null;
     let prevLineText = "";
     let prevLineTall = false;
@@ -1272,7 +1362,7 @@ export function buildPageLayout(
       curParaRunIndices = [];
     };
 
-    for (const lineRuns of lineGroups) {
+    for (const [lineIndex, lineRuns] of lineGroups.entries()) {
       const lineId = lines.length;
       const runIndices: number[] = [];
       const runStarts = new Int32Array(lineRuns.length);
@@ -1406,7 +1496,15 @@ export function buildPageLayout(
           lineRect.x - blockLeft < medianEm * 0.5 &&
           /^\s*\p{Lu}/u.test(stitchedText);
 
-        if (verticalGap > lineHeight * 0.78 || indentStart || afterDisplay) {
+        // Browsers make the boxes of the same letters higher or lower, which changes the space between them, but not how
+        // much more of it there is than usual. A fraction pushes its line down as well, and leaves no more space
+        const { pitch, gap } = steps[lineIndex];
+        // Below a displayed equation and its number the sentence can go on, with "where x is", and so can a long equation
+        const goesOn = /^\s*[\p{Ll}=+\u2212\u00b7\u2264\u2265]/u.test(stitchedText) && !/[.!?:]["'\u201d\u2019)\]]*$/u.test(trimmedPrev);
+        // The cells of a table can overlap, so that their usual distance says nothing
+        const isApart = steps.length > 3 && !goesOn && usual.pitch > medianEm * 0.9 && Math.min(pitch - usual.pitch, gap - usual.gap) > usual.pitch * PARAGRAPH_SPACE;
+
+        if (verticalGap > lineHeight * 0.78 || isApart || indentStart || afterDisplay) {
           flushParagraph();
         }
       }

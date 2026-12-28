@@ -69,6 +69,28 @@
 }
 
 /*
+ * iOS paints its highlight natively, where no ::selection reaches it. It lies in the layer of the text, which is
+ * transparent anyway, so fading that hides it. At 0.01 the text would count as hidden, and could not be selected.
+ */
+[data-textglide-owning="true"] [data-textglide-handles] :is([data-pdf-text-layer], .textLayer) {
+  opacity: 0.02;
+  will-change: opacity;
+}
+
+/* Where that cannot be, it is the only highlight. */
+[data-textglide-owning="true"][data-textglide-system] .textglide-overlay {
+  display: none;
+}
+
+/* It fills the box of whatever lies between two texts, so a canvas or an empty layer would paint the whole page blue. */
+[data-textglide-owning="true"][data-textglide-system]
+  [data-textglide-page]
+  :is(canvas, .canvasWrapper, .annotationLayer, .annotationEditorLayer) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/*
  * The viewer in PDF.js 6 hides the browser's highlight and paints boxes of its own instead. Hide
  * them on every page we draw on, painted or not: they outlive our outline by a frame when a new
  * drag starts. Pages left to the viewer (a document that forbids copying) keep them.
@@ -98,6 +120,28 @@
 .textglide-margin-bar {
   stroke: var(--textglide-bar-color);
   opacity: var(--textglide-bar-opacity);
+}
+
+/* The handles we show on iOS in place of its own */
+.textglide-handles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+  display: none;
+  fill: var(--textglide-color);
+  stroke: none;
+}
+
+.textglide-handles line {
+  stroke: var(--textglide-color);
+}
+
+[data-textglide-owning="true"] .textglide-handles {
+  display: block;
 }
 
 @media (forced-colors: active) {

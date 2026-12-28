@@ -46,6 +46,7 @@ class FakeNode extends FakeTarget {
 
 class FakeText extends FakeNode {
   nodeType = 3;
+  childNodes: FakeNode[] = [];
   data: string;
   box: () => Box;
   constructor(data: string, box: () => Box) {
@@ -260,8 +261,15 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
         if (n instanceof FakeElement) n.childNodes.forEach(visit);
       };
       visit(doc.body);
-      const a = order.indexOf(this.anchorNode!);
-      const f = order.indexOf(this.focusNode!);
+      // A place in an element is in front of the child it counts to
+      const place = (node: FakeNode, offset: number) => {
+        const child = node instanceof FakeElement ? node.childNodes[offset] : undefined;
+        if (child) return order.indexOf(child) - 0.5;
+        const inside = order.filter((n) => node.contains(n));
+        return order.indexOf(node instanceof FakeElement ? inside[inside.length - 1] : node);
+      };
+      const a = place(this.anchorNode!, this.anchorOffset);
+      const f = place(this.focusNode!, this.focusOffset);
       const forward = a < f || (a === f && this.anchorOffset <= this.focusOffset);
       const [s, so, e, eo] = forward
         ? [this.anchorNode, this.anchorOffset, this.focusNode, this.focusOffset]
@@ -275,11 +283,21 @@ function createHarness(options: Partial<Options> = {}, setup: { maxScroll?: numb
     removeAllRanges() {
       Object.assign(this, { anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 });
     },
-    /** Enough for a range over whole elements. */
+    /** Text by text, which is enough here: an end within a text takes all of it. */
     toString() {
+      if (!this.anchorNode || !this.focusNode) return "";
       const read = (n: FakeNode): string => (n instanceof FakeText ? n.data : n instanceof FakeElement ? n.childNodes.map(read).join("") : "");
       const { anchorNode: a, focusNode: f } = this;
-      return a instanceof FakeElement && a === f ? a.childNodes.slice(this.anchorOffset, this.focusOffset).map(read).join("") : `${a ? read(a) : ""}${f ? read(f) : ""}`;
+      if (a instanceof FakeElement && a === f) return a.childNodes.slice(this.anchorOffset, this.focusOffset).map(read).join("");
+      const texts: FakeText[] = [];
+      const visit = (n: FakeNode) => {
+        if (n instanceof FakeText) texts.push(n);
+        if (n instanceof FakeElement) n.childNodes.forEach(visit);
+      };
+      visit(doc.body);
+      const { startContainer: s, endContainer: e } = this.getRangeAt();
+      const [from, to] = [s, e].map((n) => (n instanceof FakeText ? texts.indexOf(n) : -1));
+      return from < 0 || to < 0 ? `${read(a)}${read(f)}` : texts.slice(from, to + 1).map(read).join("");
     },
   };
   doc.getSelection = () => native;
@@ -533,6 +551,57 @@ test("touch handles complete once, 300ms after the last selectionchange", () => 
   h.destroy();
   h.advance(1000);
   assert.equal(h.log.complete.length, 2);
+});
+
+test("a handle that the system puts behind a line break still moves its end of the selection", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const line = (i: number) => `a body text line number ${i}`;
+  const node = (i: number) => p.nodes.get(line(i))!;
+  h.native.setBaseAndExtent(node(0), 2, node(1), 4);
+  h.dispatch(h.doc, "selectionchange");
+  // Safari on iOS ends it behind the third line, which is a place in the text layer and in no text
+  h.native.setBaseAndExtent(node(0), 2, p.textLayer, 3);
+  h.dispatch(h.doc, "selectionchange");
+  assert.deepEqual(h.selection.getSelection()!.start, h.caret(1, line(0), 2));
+  assert.deepEqual(h.selection.getSelection()!.end, h.caret(1, line(2), line(2).length));
+  // The upper handle, in front of the second line
+  h.native.setBaseAndExtent(p.textLayer, 1, node(3), 4);
+  h.dispatch(h.doc, "selectionchange");
+  assert.deepEqual(h.selection.getSelection()!.start, h.caret(1, line(1), 0));
+  assert.deepEqual(h.selection.getSelection()!.end, h.caret(1, line(3), 4));
+  h.destroy();
+});
+
+test("a handle that the system puts into a space moves its end of the selection, for PDF.js has spaces in spans of their own", () => {
+  const h = createHarness();
+  const p = h.addPage(1, body("a"));
+  const line = (i: number) => `a body text line number ${i}`;
+  const node = (i: number) => p.nodes.get(line(i))!;
+  const space = (after: number) => {
+    const span = new FakeElement("span");
+    const text = new FakeText(" ", node(after).box);
+    span.append(text);
+    p.textLayer.childNodes.splice(p.textLayer.childNodes.indexOf(node(after).parentNode as FakeElement) + 1, 0, span);
+    span.parentNode = p.textLayer;
+    return text;
+  };
+  const [first, second, fourth] = [space(0), space(1), space(3)];
+  // What a long press on the gap behind the second line gives on an iPhone, with nothing selected before
+  h.native.setBaseAndExtent(node(0), 0, second, 1);
+  h.dispatch(h.doc, "selectionchange");
+  assert.deepEqual(h.selection.getSelection()?.start, h.caret(1, line(0), 0));
+  assert.deepEqual(h.selection.getSelection()?.end, h.caret(1, line(1), line(1).length));
+  // Both ends, and backwards
+  h.native.setBaseAndExtent(fourth, 1, first, 0);
+  h.dispatch(h.doc, "selectionchange");
+  assert.deepEqual(h.selection.getSelection()?.start, h.caret(1, line(1), 0));
+  assert.deepEqual(h.selection.getSelection()?.end, h.caret(1, line(3), line(3).length));
+  // Nothing but the space
+  h.native.setBaseAndExtent(second, 0, second, 1);
+  h.dispatch(h.doc, "selectionchange");
+  assert.notEqual(h.selection.getSelection()?.text, "");
+  h.destroy();
 });
 
 // --- 3. selectionchange reconciliation ---
@@ -1281,7 +1350,7 @@ test("a selection that begins in text of the host's own, or takes a whole elemen
   // PDF.js has spaces in spans of their own, and a handle can stop in one
   const space = new FakeText(" ", p.nodes.get(line)!.box);
   p.textLayer.append(space);
-  assert.equal(select(p.nodes.get(line)!, 0, space, 1), "a body");
+  assert.match(select(p.nodes.get(line)!, 0, space, 1)!, /^a body text line number 0 a body.* number \d+$/, "up to the text before it");
   // What is left of ours after a render: the page, or an empty place in it
   const place = new FakeElement("div", "place");
   p.pageElement.append(place, new FakeElement("i"));

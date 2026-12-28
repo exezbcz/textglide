@@ -10,7 +10,13 @@
 - A fraction inside of a line is read numerator first, then denominator: `1/2μ` pasted as `21μ` and now pastes as `1 2μ`.
 - An accent that is set high above its letter, as in the formulas of KaTeX, no longer mixes the words of two lines, or loses some of them.
 - On a page with formulas, the last few words of a paragraph stay with it.
-- Two lines that a raised sign between them ties together, such as `∧` in some papers, are read one after the other more often.
+- On an iPhone, a selection has one highlight. Before, that of the system lay on top of the outline.
+- On an iPhone, a handle that is dragged over blank space or into another column follows the finger, as the mouse does. Before, it jumped to a place the system chose.
+- A long press in the space between two words selects, and a handle that ends in such a space or behind a line break keeps its end of the selection.
+- Selecting over several pages on an iPhone no longer paints the whole pages blue.
+- A raised sign that reaches into the line above, such as `∧²` in some papers, stays in its own line, and no longer mixes the words of the two.
+- A heading and the paragraph below it are two paragraphs for four clicks and for copying, also where the space between them is small. Chromium and Safari now agree on where a paragraph ends.
+- Tables of words are read row by row, where every cell is one line and the rows stand clear of each other.
 - A word that is broken right at an accent is joined as well, where the PDF draws the accent on its own: "po-" and "ˇcet" paste as "počet".
 - A small sign right below a line as wide as the page could be missing from the copied text.
 - Two columns of Arabic or Hebrew are read starting with the right one, also when a PDF draws them letter by letter.
@@ -31,7 +37,8 @@
 - The first press on a page takes less time: finding the ink of the letters takes about half as long, and a sixth when the page is zoomed to 300%.
 - Copying a long selection takes about half of the time or less.
 - The npm package is 170 KB instead of 421 KB, because it no longer brings its source maps.
-- Tested in Firefox.
+- It is 43 KB instead of 32 KB (minified and gzipped).
+- Tested in Firefox, and by hand in the iPhone simulator and an Android emulator.
 
 ## 0.1.1 (2026-12-23)
 

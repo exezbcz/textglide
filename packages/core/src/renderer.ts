@@ -1,7 +1,13 @@
 import { buildHighlightSilhouette } from "./silhouette.ts";
+import { rectBottom, rectRight } from "./geometry.ts";
 import type { NormalizedRect } from "./types.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** The handles of iOS, in CSS pixels: the radius of the knob, how far its middle is from the text, and the bar. */
+const HANDLE_KNOB_PX = 8;
+const HANDLE_GAP_PX = 5.5;
+const HANDLE_BAR_PX = 2;
 
 export type OverlayStyleOptions = {
   marginMarkers?: boolean;
@@ -21,6 +27,7 @@ export class PageSelectionOverlay {
   private readonly pageElement: HTMLElement;
   private readonly options: OverlayStyleOptions;
   private lastKey = "";
+  private grips: SVGSVGElement | null = null;
 
   constructor(pageElement: HTMLElement, host: HTMLElement, options: OverlayStyleOptions = {}) {
     this.pageElement = pageElement;
@@ -123,7 +130,43 @@ export class PageSelectionOverlay {
     this.pageElement.setAttribute("data-textglide-active", "true");
   }
 
+  /**
+   * The handles of a selection on iOS, whose own are faded along with its highlight. These only show where those are:
+   * the touches still go to the system's. `ends` are the carets at the start and the end, `zoom` that of two fingers.
+   */
+  paintHandles(ends: readonly [NormalizedRect, NormalizedRect] | null, size: { width: number; height: number }, zoom = 1): void {
+    this.pageElement.toggleAttribute("data-textglide-handles", ends !== null);
+    if (!ends) {
+      this.grips?.remove();
+      this.grips = null;
+      return;
+    }
+    const doc = this.svg.ownerDocument;
+    if (!this.grips) {
+      this.grips = doc.createElementNS(SVG_NS, "svg");
+      this.grips.setAttribute("aria-hidden", "true");
+      this.grips.setAttribute("class", "textglide-handles");
+      for (let i = 0; i < 2; i++) this.grips.append(doc.createElementNS(SVG_NS, "line"), doc.createElementNS(SVG_NS, "circle"));
+    }
+    if (!this.grips.isConnected) this.host.appendChild(this.grips);
+    this.grips.setAttribute("viewBox", `0 0 ${size.width} ${size.height}`);
+    ends.forEach((box, i) => {
+      const [x1, y1] = [box.x * size.width, box.y * size.height];
+      const [x2, y2] = [rectRight(box) * size.width, rectBottom(box) * size.height];
+      // The knob sits beyond the caret: before it at the start, behind it at the end
+      const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const beyond = (i ? 1 : -1) * (HANDLE_GAP_PX / zoom / length);
+      const [x, y] = i ? [x2, y2] : [x1, y1];
+      const [line, knob] = [this.grips!.children[i * 2], this.grips!.children[i * 2 + 1]];
+      for (const [name, value] of Object.entries({ x1, y1, x2, y2, "stroke-width": HANDLE_BAR_PX / zoom })) line.setAttribute(name, String(value));
+      for (const [name, value] of Object.entries({ cx: x + (x2 - x1) * beyond, cy: y + (y2 - y1) * beyond, r: HANDLE_KNOB_PX / zoom })) {
+        knob.setAttribute(name, String(value));
+      }
+    });
+  }
+
   destroy(): void {
+    this.paintHandles(null, { width: 0, height: 0 });
     this.pageElement.removeAttribute("data-textglide-active");
     this.pageElement.removeAttribute("data-textglide-page");
     this.svg.remove();

@@ -16,9 +16,9 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 101.0 KB | 39.7 KB |
-| textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 102.9 KB | 40.4 KB |
+| textglide (attachTextglide) | 106.6 KB | 41.8 KB |
+| textglide (styles.css) | 2.6 KB | 0.8 KB |
+| **textglide in total** | 109.2 KB | 42.6 KB |
 | textglide/latex, if you import it | 100.7 KB | 40.7 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |

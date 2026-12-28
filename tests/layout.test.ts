@@ -795,6 +795,86 @@ test("two lines that a raised sign ties together are still read one after the ot
   assert.match(copy(page([...upper, ...lower])).normalize("NFD"), /^map X\u0303 \u2192 Y is a map whose fibers are isomorphic to a smooth variety F with nef \u2227 ?2 ?T ?\. As a product, we see that ?T ?X is$/);
 });
 
+test("a raised sign over the words of the line above belongs to the line in which it has its place", () => {
+  // 2011.01427, page 2: the sign is nearer to the upper line, and the index beside it reaches the lower one
+  const em = 0.0126;
+  const upper: Place[] = [["Meanwhile, following [", 0.2363, 0.4109, 0.1604, em], ["5", 0.3967, 0.4109, 0.0094, em], ["], Campana and Peternell classified smooth projective", 0.4061, 0.4109, 0.3872, em]];
+  const lower: Place[] = [["3-folds with nef", 0.2071, 0.4273, 0.1103, em], ["\u2227", 0.3227, 0.4179, 0.0136, em], ["2", 0.3365, 0.4247, 0.0065, 0.0088], ["T", 0.3465, 0.4273, 0.0095, em], ["X", 0.3561, 0.4329, 0.0107, 0.0088], [":", 0.3682, 0.4273, 0.0045, em]];
+  assert.match(copy(page([...upper, ...lower])), /^Meanwhile, following \[5\], Campana and Peternell classified smooth projective 3-folds with nef \u2227 ?2 ?T ?X ?:$/);
+});
+
+test("a sign that starts where the text behind it does stays in front of it when an index ties its line to the one above", () => {
+  // 2011.01427, page 15: TeX strikes the equals sign out with a sign of its own, which the PDF calls a 6
+  const em = 0.0126;
+  const upper: Place[] = [["By the extremality of", 0.2071, 0.6248, 0.1532, em], ["R", 0.3655, 0.6248, 0.0124, em], ["k", 0.3778, 0.6304, 0.0069, 0.0088], [", without loss of generality, we can assume that", 0.3859, 0.6248, 0.3383, em], ["a", 0.7294, 0.6248, 0.0086, em], ["1", 0.738, 0.6304, 0.0065, 0.0088], ["<", 0.75, 0.6248, em, em], ["0.", 0.7671, 0.6248, 0.0127, em]];
+  const lower: Place[] = [["For any", 0.2363, 0.64, 0.0572, em], ["i", 0.3012, 0.64, 0.0056, em], ["6", 0.3153, 0.64, 0.0081, em], ["= 1, we take a family of rational curves", 0.3153, 0.64, 0.3035, em], ["M", 0.6265, 0.64, 0.0195, em], ["i", 0.6461, 0.6456, 0.0046, 0.0088], ["\u2282", 0.66, 0.64, em, em], ["RatCurves", 0.6814, 0.64, 0.0756, em], ["n", 0.7567, 0.6383, 0.008, 0.0088], ["(", 0.7657, 0.64, 0.0063, em], ["X", 0.772, 0.64, 0.0135, em], [")", 0.7869, 0.64, 0.0063, em]];
+  assert.match(copy(page([...upper, ...lower])), /< 0\.\s+For any i 6= 1, we take a family of rational curves M ?i \u2282/);
+});
+
+test("a heading and a paragraph stand apart by their distance to the usual lines, however high the browser makes the boxes", () => {
+  // Measured in two-column-paper.pdf. Chromium, WebKit and the PDF itself give the same lines boxes of different heights
+  const lines = ["Scientific papers are overwhelmingly distributed in", "Portable Document Format files compiled from LaTeX.", "semantic HTML, a PDF page is a sequence of low-level", "interleaved arbitrarily inside the content stream."];
+  const next = ["When a reader drags across lines in the left column", "often strays into the whitespace beside a paragraph", "or equation, where no text is under the pointer."];
+  for (const em of [0.0149, 0.0147, 0.0124]) {
+    const at = (text: string, middle: number, height = em): Place => [text, 0.07, middle - height / 2, 0.4, height];
+    const places = [at("1. INTRODUCTION", 0.248, em * 1.08), ...lines.map((text, i) => at(text, 0.2717 + i * 0.01705)), ...next.map((text, i) => at(text, 0.3484 + i * 0.01705))];
+    assert.equal(copy(page(places)), `1. INTRODUCTION\n\n${lines.join(" ")}\n\n${next.join(" ")}`, `boxes of ${em}`);
+  }
+});
+
+test("a heading stands apart on a short page with a displayed equation as well", () => {
+  // Measured in latex-paper.pdf in Chromium: half of the lines are further apart than usual
+  const at = (text: string, y: number, height: number, x = 0.0909, w = 0.8182): Place => [text, x, y, w, height];
+  const layout = page([at("3.2 Scaled dot-product attention", 0.0597, 0.0299, 0.0909, 0.61), at("Each query is compared with every key. We divide the", 0.1053, 0.0285), at("scores by the root and apply a softmax to get the", 0.1342, 0.0287), at("the values:", 0.1631, 0.0285, 0.0909, 0.1541), at("Attention(Q, K, V) = softmax(QK)V (1)", 0.2072, 0.0663, 0.1993, 0.7099), at("Without the scaling, large d pushes the softmax into", 0.2942, 0.0287), at("regions where its gradient is close to zero.", 0.3233, 0.0285, 0.0909, 0.6067)]);
+  assert.match(copy(layout), /^3\.2 Scaled dot-product attention\n\nEach query .* get the the values:\n\nAttention/);
+});
+
+test("a sentence that goes on below a displayed equation stays in one paragraph", () => {
+  // The space around the equation is more than usual, but "where" goes on with the sentence
+  const em = 0.0124;
+  const at = (text: string, y: number, x = 0.07, w = 0.4): Place => [text, x, y, w, em];
+  const layout = page([at("We describe the gates of the network by the output", 0.1), at("of the cell and the state, as it was shown before in", 0.117), at("the work on which this one is built, so that it is", 0.134), at("h = o tanh(c), (18)", 0.1559, 0.2, 0.27), at("where s is the sigmoid function and c is the state", 0.1778), at("of the cell at the time that is given by the index.", 0.1948)]);
+  assert.match(copy(layout), /\(18\) where s is/);
+  // 2011.01467, page 9: neither does an equation over several lines end where a line does
+  const sum = page([at("The first of the polynomials that we have found by the", 0.1), at("same way is the one that belongs to the smallest of", 0.117), at("all of the values, and it can be written as the sum", 0.134), at("7q + 11r + 15s + 23t + 31u", 0.1559, 0.2, 0.27), at("+ 47v + 64w + 86x + 113y", 0.1778, 0.2, 0.27), at("of its parts, as the reader can see at once from it.", 0.1997)]);
+  assert.match(copy(sum), /31u \+ 47v/);
+});
+
+test("a table of words is read row by row", () => {
+  const em = 0.0114;
+  const rows = [["Name of the department", "Person who is responsible"], ["Public transport and roads", "Eleanor Whitfield"], ["Parks and open spaces", "Jonathan Mercer"], ["Housing and planning", "Priscilla Adeyemi"], ["Libraries and museums", "Theodore Lindqvist"], ["Schools and training", "Marguerite Dubois"]];
+  const table = (pitch: number, cells = rows, height = em) => page(cells.flatMap(([a, b], i): Place[] => [[a, 0.0817, 0.1619 + i * pitch, a.length * 0.0066, height], [b, 0.5392, 0.1619 + i * pitch, b.length * 0.0068, height]]));
+  const byRow = /Public transport and roads Eleanor Whitfield\s+Parks and open spaces Jonathan Mercer/;
+  assert.match(copy(table(0.018)), byRow);
+  // A browser rounds the box of a letter to whole pixels: up to a sixth higher than the font, depending on the zoom
+  for (const height of [0.0119, 0.0126, 0.0133]) assert.match(copy(table(0.0171, rows, height)), byRow);
+
+  // Two lists or two authors side by side are set as closely as any other text
+  for (const height of [em, 0.0119, 0.0133]) assert.match(copy(table(0.0138, rows, height)), /Schools and training\s+Person who is responsible/);
+  // Sentences that go on in the next line are columns, however far the lines are apart
+  const prose = [["The committee met in the spring", "Whoever wants to know more of it"], ["and agreed that the plan should", "can ask at the office, which is"], ["be shown to the public before", "open on every day of the week"], ["the summer, with all the costs", "from nine in the morning until"], ["that will follow in the autumn", "five in the afternoon, but not"], ["and in the winter of the year.", "on the days before a holiday."]];
+  assert.match(copy(table(0.018, prose)), /winter of the year\.\s+Whoever wants/);
+  // The same words on both sides are two forms to sign
+  const signatures = [["For the first company", "For the second company"], ["Name of the person:", "Name of the person:"], ["Title of the person:", "Title of the person:"], ["Date of the signature:", "Date of the signature:"], ["Place where the form is signed:", "Place where the form is signed:"]];
+  assert.match(copy(table(0.018, signatures)), /Place where the form is signed:\s+For the second company/);
+});
+
+test("the caption of a table whose cells overlap is no list of paragraphs", () => {
+  // 2011.01639, page 7
+  const caption = ["Summary of the methods employed, natural visibility", "graph and the horizontal visibility graph, nearest", "neighbours and the convection of the walls."].map((t, i): Place => [t, 0.0952, 0.0763 + i * 0.0146, 0.8, 0.0095]);
+  const cells = Array.from({ length: 14 }, (_, i): Place => [i % 2 ? "points in a grid" : "Nodes of the flow", i % 2 ? 0.55 : 0.19, 0.1251 + i * 0.0062, 0.15, 0.0083]);
+  assert.match(copy(page([...caption, ...cells])), /natural visibility graph and the horizontal visibility graph, nearest neighbours and/);
+});
+
+test("a line that a fraction or an index pushes down is still in its paragraph", () => {
+  const em = 0.0124;
+  const text = ["We divide the sum of all the weights by the number", "of its parts, which is", "of the whole, and the rest", "follows from the rule that we have shown before for", "every part of it, as the reader can see at once and", "without any more words."];
+  const tops = [0.1, 0.117, 0.1405, 0.1645, 0.1815, 0.1985];
+  const fraction: Place[] = [["1", 0.27, 0.1335, 0.007, 0.0095], ["2", 0.27, 0.1465, 0.007, 0.0095]];
+  const layout = page([...text.map((t, i): Place => [t, 0.07, tops[i], i === 2 ? 0.19 : 0.4, em]), ...fraction]);
+  assert.doesNotMatch(copy(layout), /\n/);
+});
+
 test("an accent that is larger than its letter goes to it as well", () => {
   const layout = page([["The", 0.1, 0.3, 0.03, 0.012], ["first line", 0.14, 0.3, 0.07, 0.012], ["ends.", 0.22, 0.3, 0.04, 0.012], ["We take", 0.1, 0.314, 0.04, 0.014], ["y", 0.145, 0.317, 0.008, 0.011], ["as given.", 0.16, 0.314, 0.07, 0.014], ["ˆ", 0.147, 0.3068, 0.006, 0.015]]);
   assert.equal(copy(layout), "The first line ends. We take ŷ as given.");

@@ -47,6 +47,8 @@ type GestureState = {
   shift: boolean;
   capturedPointer: boolean;
   startedOnLink: boolean;
+  /** From the finger to the caret it moves. A finger holds a handle beside the text, not on it. */
+  grip?: Point;
 };
 
 type DocumentEdge = "start" | "end";
@@ -72,6 +74,8 @@ const TAP_MAX_MS = 500;
 /** As long as macOS and Windows wait for the second click of a double click. */
 const CLICK_STREAK_MS = 500;
 const TOUCH_SETTLE_MS = 300;
+/** How far from its caret a finger may take a handle of iOS. */
+const HANDLE_REACH_PX = 48;
 const REVEAL_MARGIN_PX = 24;
 const MAX_PARALLEL_LOADS = 4;
 
@@ -265,7 +269,9 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   let goalX: number | null = null;
   /** What we last wrote to the browser Selection. Carets, not nodes, so unmounted DOM is not retained. */
   let syncedCarets: { anchor: DocCaret; focus: DocCaret } | null = null;
-  let touchTap: { pointerId: number; start: Point; time: number; sig: string } | null = null;
+  let touchTap: { pointerId: number; start: Point; time: number; sig: string; from: DocumentSelection } | null = null;
+  /** Until when iOS may still tell of a drag that has ended. */
+  let handleEcho = 0;
   let settleTimer: number | null = null;
   /** Reads a page again that was not painted yet when it was selected. */
   let inkTimer: number | null = null;
@@ -286,6 +292,10 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       registry.trim(pinnedRange());
     });
   };
+
+  /** Only Safari's engine on iOS knows the first of these, and only from version 26 on the second. */
+  const isIOS = Boolean(view.CSS?.supports?.("-webkit-touch-callout", "none"));
+  const fadesHighlight = isIOS && view.CSS.supports("anchor-name", "--a");
 
   const disown = () => setOwning(false);
   const setOwning = (owning: boolean) => {
@@ -418,6 +428,37 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   };
 
   /** Batch ALL layout reads BEFORE SVG writes (zero layout thrashing!). */
+  /** Where a caret shows on its page, in shares of the page. */
+  const caretBox = (mp: MountedPage, caret: DocCaret, frame = getPageFrameBounds(mp.textLayer, mp.pageElement)) => {
+    const box = caretRect(mp.layout, caret, mp.dom, frame);
+    return box && rotateRectToScreen(box, mp.layout.mainRotation);
+  };
+
+  /** The middle of a caret in the window. */
+  const caretClient = (caret: DocCaret): Point | null => {
+    const mp = registry.mounted.get(caret.page);
+    if (!mp) return null;
+    const frame = getPageFrameBounds(mp.textLayer, mp.pageElement);
+    const box = caretBox(mp, caret, frame);
+    return box && { x: frame.left + (box.x + box.width / 2) * frame.width, y: frame.top + (box.y + box.height / 2) * frame.height };
+  };
+
+  /**
+   * iOS paints its highlight and its handles natively, and no `::selection` changes them. From iOS 26 on they lie in the
+   * layer of the selected text: the stylesheet fades that one, and we show the handles. When the selection spans pages,
+   * or before iOS 26, they lie over everything, and the outline would be a second highlight, so it is ours that goes.
+   */
+  const paintHandles = (selection: DocumentSelection | null, pages: Array<{ mp: MountedPage; width: number; height: number }>) => {
+    if (!isIOS) return;
+    const ours = selection && fadesHighlight && selection.start.page === selection.end.page ? selection : null;
+    container.toggleAttribute("data-textglide-system", Boolean(selection && !ours));
+    for (const { mp, width, height } of pages) {
+      const here = ours?.start.page === mp.page ? ours : null;
+      const [start, end] = here ? [caretBox(mp, here.start), caretBox(mp, here.end)] : [null, null];
+      mp.overlay?.paintHandles(start && end ? [start, end] : null, { width, height }, view.visualViewport?.scale);
+    }
+  };
+
   const paintOverlays = (selection: DocumentSelection | null): DOMRect => {
     const byPage = new Map<number, PageSelectionSlice>();
     if (selection) {
@@ -465,6 +506,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
         job.sliceKey,
       );
     }
+    paintHandles(selection, jobs);
 
     cancelInk();
     if (retryAt < Infinity) inkTimer = view.setTimeout(refreshInk, retryAt - performance.now());
@@ -493,14 +535,55 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (isNew) onChange?.(next);
   };
 
+  /** The first text of ours in `node`, or the last one. */
+  const edgeText = (node: Node, last: boolean): Text | null => {
+    if (registry.textNodeToCaretBase.has(node as Text)) return node as Text;
+    const children = [...node.childNodes];
+    if (last) children.reverse();
+    for (const child of children) {
+      const text = edgeText(child, last);
+      if (text) return text;
+    }
+    return null;
+  };
+
+  /** The nearest text of ours in front of a place in a text layer, or behind it. */
+  const textBeside = (node: Node, offset: number, before: boolean): Text | null => {
+    const layer = [...registry.mounted.values()].find((mp) => mp.textLayer.contains(node))?.textLayer;
+    for (let at: Node | null = layer ? node : null, i = offset; at; ) {
+      const children = [...at.childNodes];
+      const near = before ? children.slice(0, i).reverse() : children.slice(i);
+      for (const child of near) {
+        const text = edgeText(child, before);
+        if (text) return text;
+      }
+      const parent: Node | null = at === layer ? null : at.parentNode;
+      if (parent) i = [...parent.childNodes].indexOf(at as ChildNode) + (before ? 0 : 1);
+      at = parent;
+    }
+    return null;
+  };
+
   const readNativeCarets = (native: Selection): { anchor: DocCaret; focus: DocCaret } | null => {
-    const at = (node: Node | null, offset: number): DocCaret | null => {
-      const base = node && registry.textNodeToCaretBase.get(node as Text);
-      return base ? { ...base, offset } : null;
+    const { anchorNode, focusNode } = native;
+    if (!anchorNode || !focusNode || !native.rangeCount) return null;
+    const range = native.getRangeAt(0);
+    const at = (node: Node, offset: number): DocCaret | null => {
+      const base = registry.textNodeToCaretBase.get(node as Text);
+      if (base) return { ...base, offset };
+      if (node.nodeType === 3 && (node as Text).data.trim()) return null;
+      // A handle can stop in one of the spaces that PDF.js has in spans of their own, or on iOS behind a line break
+      const isEnd = range.endContainer === node && range.endOffset === offset;
+      const text = textBeside(node, offset, isEnd);
+      return text && { ...registry.textNodeToCaretBase.get(text)!, offset: isEnd ? text.length : 0 };
     };
-    const anchor = at(native.anchorNode, native.anchorOffset);
-    const focus = at(native.focusNode, native.focusOffset);
-    return anchor && focus ? { anchor, focus } : null;
+    if (!registry.textNodeToCaretBase.has(anchorNode as Text) && !registry.textNodeToCaretBase.has(focusNode as Text)) {
+      // Two places between texts are what a re-render left of a selection, and nobody moved them
+      if ((anchorNode.nodeType !== 3 && focusNode.nodeType !== 3) || !native.toString().trim()) return null;
+    }
+    const anchor = at(anchorNode, native.anchorOffset);
+    const focus = at(focusNode, native.focusOffset);
+    return anchor && focus && { anchor, focus };
   };
 
   /**
@@ -515,8 +598,9 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     const theirs = unknown.filter((node) => !pages.some((mp) => mp.textLayer.contains(node)));
     const texts = unknown.filter((node) => node.nodeType === 3) as Text[];
     // Also text on a page that a search has drawn anew: only the browser knows what is selected there. Spaces are
-    // never known, and one end in them is fine
-    if (texts.length === 2 || texts.some((node) => theirs.includes(node) || node.data.trim())) return true;
+    // never known, and are fine as long as there is something between them
+    if (texts.some((node) => theirs.includes(node) || node.data.trim())) return true;
+    if (texts.length === 2 && !native.toString().trim()) return true;
     const onPage = (node: Node) =>
       pages.some((mp) => mp.pageElement !== node && mp.pageElement.contains(node) && !node.contains(mp.textLayer));
     return theirs.length === 2 && theirs.every(onPage) && native.toString().trim() !== "";
@@ -728,6 +812,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
         g.focus = focus;
         const next = buildDocumentSelection(anchor, focus, g.granularity, true);
         scrollerRect = commit(next, false);
+        // At once, for iOS shows its menu when the finger leaves, and a later change would take that away again
+        if (g.grip) syncNativeSelection(next);
       }
     }
 
@@ -788,6 +874,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (!gesture) return;
     const g = gesture;
     releaseCapture(g);
+    if (g.grip) handleEcho = performance.now() + TOUCH_SETTLE_MS;
     lastGestureDragged = g.moved;
     gesture = null;
 
@@ -850,9 +937,10 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     // Touch: let the OS drive native long-press handles + magnifier and reconcile via `selectionchange`!
     // Also between the pages, where a finger that scrolls can start
     if (event.pointerType === "touch") {
+      handleEcho = 0;
       touchTap =
         enableTouch && current && event.isPrimary !== false
-          ? { pointerId: event.pointerId, start: point, time: now, sig: lastCommittedSig }
+          ? { pointerId: event.pointerId, start: point, time: now, sig: lastCommittedSig, from: current }
           : null;
       return;
     }
@@ -995,14 +1083,56 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     if (canvas) getVectorInkMask(canvas, pageSize, layout);
   };
 
+  const clientOf = (event: PointerEvent, { grip }: GestureState): Point => ({
+    x: event.clientX + (grip?.x ?? 0),
+    y: event.clientY + (grip?.y ?? 0),
+  });
+
+  /**
+   * Over blank paper, iOS puts a handle on whatever text it finds. It still tells us where the finger is, so once it has
+   * moved the end that the finger took, we follow the finger as we follow a mouse. Whether a touch takes a handle is up
+   * to iOS, which is why its first move is awaited.
+   */
+  const followHandle = (start: DocCaret, end: DocCaret): boolean => {
+    if (!fadesHighlight || !touchTap) return false;
+    const { from, pointerId, start: finger } = touchTap;
+    // The end that stays can be the other one now: over blank paper iOS may jump past it, to the top of the page
+    const isKept = (caret: DocCaret) => caretEquals(caret, start) || caretEquals(caret, end);
+    const taken = isKept(from.start) ? from.end : isKept(from.end) ? from.start : null;
+    const caret = taken && caretClient(taken);
+    if (!caret || Math.hypot(caret.x - finger.x, caret.y - finger.y) > HANDLE_REACH_PX) return false;
+    const line = (c: DocCaret) => registry.getLayout(c.page)?.runs[c.runIndex];
+    touchTap = null;
+    gesture = {
+      pointerId,
+      pointerType: "touch",
+      startClient: finger,
+      client: caret,
+      anchor: taken === from.end ? from.start : from.end,
+      rawFocus: taken,
+      focus: taken,
+      granularity: "char",
+      anchorRange: null,
+      preferredBlockByPage: new Map([[taken.page, line(taken)?.blockId ?? 0]]),
+      previousLineByPage: new Map([[taken.page, line(taken)?.lineId ?? 0]]),
+      pendingMargin: false,
+      moved: true,
+      shift: false,
+      capturedPointer: false,
+      startedOnLink: false,
+      grip: { x: caret.x - finger.x, y: caret.y - finger.y },
+    };
+    return true;
+  };
+
   const onPointerMove = (event: PointerEvent) => {
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     // Lifted where nobody told us. A pen goes on moving above the page. Events made by a script may not say what is pressed
-    if (event.pointerType && !(event.buttons & 1)) {
+    if (event.pointerType && !(event.buttons & 1) && !gesture.grip) {
       finishGesture(true);
       return;
     }
-    gesture.client = { x: event.clientX, y: event.clientY };
+    gesture.client = clientOf(event, gesture);
     if (
       !gesture.moved &&
       Math.hypot(event.clientX - gesture.startClient.x, event.clientY - gesture.startClient.y) >= DRAG_THRESHOLD_PX
@@ -1026,7 +1156,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       return;
     }
     if (!gesture || event.pointerId !== gesture.pointerId) return;
-    gesture.client = { x: event.clientX, y: event.clientY };
+    gesture.client = clientOf(event, gesture);
     if (gesture.moved) {
       cancelFrame();
       updateGestureFrame(false);
@@ -1048,7 +1178,7 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
 
   /** Reconcile native touch selection handles back into geometric state & clear `ownsCopy` when selection leaves. */
   const onSelectionChange = () => {
-    if (gesture) return;
+    if (gesture && !gesture.grip) return;
     const native = doc.getSelection();
     if (!native || native.isCollapsed || !native.rangeCount) return;
     if (isForeign(native)) {
@@ -1071,8 +1201,15 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
       return;
     }
 
+    // What iOS finds for a finger that we follow, or for its last moves once it is gone
+    if (current && (gesture || performance.now() < handleEcho)) {
+      syncNativeSelection(current);
+      return;
+    }
+
     const reconciled = buildDocumentSelection(carets.anchor, carets.focus, "char", false);
     if (!reconciled) return;
+    followHandle(start, end);
     syncedCarets = null;
     edgeGen++;
     preloadGen++;
@@ -1120,9 +1257,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
     const mp = registry.mounted.get(caret.page);
     if (!mp) return;
     const frame = getPageFrameBounds(mp.textLayer, mp.pageElement);
-    const logical = caretRect(mp.layout, caret, mp.dom, frame);
-    if (!logical) return;
-    const box = rotateRectToScreen(logical, mp.layout.mainRotation);
+    const box = caretBox(mp, caret, frame);
+    if (!box) return;
     const port = scroller.getBoundingClientRect();
     const { dx, dy } = scrollDeltaToReveal(
       {
@@ -1270,6 +1406,8 @@ export function createPdfSelection(options: PdfSelectionOptions): PdfSelectionCo
   doc.addEventListener("copy", onCopy, { capture: true, signal });
   doc.addEventListener("keydown", onKeyDown, { signal });
   view.addEventListener("blur", onBlur, { signal });
+  // The handles keep their size when two fingers zoom
+  if (fadesHighlight) view.visualViewport?.addEventListener("resize", () => current && paintOverlays(current), { signal });
 
   // --- Public API ---
 
