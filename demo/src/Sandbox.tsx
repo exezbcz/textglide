@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UploadSimple } from "@phosphor-icons/react";
 import type { PdfSelectionController } from "textglide";
-import { PdfPane, SIDES, type Side } from "./PdfPane";
+import { latexCopy } from "textglide/latex";
+import { PdfPane, SIDES, type MakeWriter, type Side } from "./PdfPane";
 import { loadPdfFromBytes, loadPdfFromUrl, type LoadedPdf } from "./pdfRenderer";
 import { selectWithBrowser, selectWithTextglide } from "./preselect";
 import { cn, SegmentedControl, Shell } from "./ui/tuffui";
@@ -13,6 +14,10 @@ const SAMPLES = {
   "browser-export.pdf": { label: "Web page", shown: ["Adam also", "near zero."] },
 } as const;
 type Sample = keyof typeof SAMPLES;
+
+/** Formulas copy as LaTeX on the right. The names of the fonts tell them from prose. */
+const makeWriter: MakeWriter = (getPage) => latexCopy({ getPage });
+const FOR_LATEX = { fontExtraProperties: true };
 
 /** The same PDF twice: PDF.js on the left, PDF.js with textglide on the right. */
 export function Sandbox() {
@@ -37,7 +42,7 @@ export function Sandbox() {
     if (source === onScreen.current) return;
     let stale = false;
     touched.current = false;
-    const load = typeof source === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${source}`) : source.arrayBuffer().then(loadPdfFromBytes);
+    const load = typeof source === "string" ? loadPdfFromUrl(`${import.meta.env.BASE_URL}samples/${source}`, FOR_LATEX) : source.arrayBuffer().then((bytes) => loadPdfFromBytes(bytes, FOR_LATEX));
     load.then(
       (doc) => {
         if (stale) return void doc.destroy();
@@ -131,7 +136,7 @@ export function Sandbox() {
         }}
       >
         <PdfPane side="pdfjs" pdf={pdf?.doc ?? null} scrollerRef={left} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "pdfjs" && "max-md:hidden")} />
-        <PdfPane side="textglide" pdf={pdf?.doc ?? null} scrollerRef={right} onScroll={follow} onPageReady={onPageReady} className={cn(side !== "textglide" && "max-md:hidden")} />
+        <PdfPane side="textglide" pdf={pdf?.doc ?? null} scrollerRef={right} onScroll={follow} onPageReady={onPageReady} makeWriter={makeWriter} className={cn(side !== "textglide" && "max-md:hidden")} />
         {/* At the top, right below the tabs: the panes can be higher than the window */}
         {error && (
           <p role="alert" className="absolute top-3 left-1/2 z-10 w-max max-w-[90%] -translate-x-1/2 rounded-[18px] bg-foreground px-4 py-2 text-center text-[13px] wrap-anywhere text-white">
