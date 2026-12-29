@@ -23,6 +23,8 @@ export type PixelRect = {
 
 /** Minimal item shape compatible with pdfjs-dist TextContent items. */
 export type PdfTextItemLike = {
+  /** Set on the marked content items between the texts, which have no `str`. */
+  type?: string;
   str?: string;
   hasEOL?: boolean;
   /** Key into `textContent.styles`. */
@@ -36,6 +38,8 @@ export type PdfTextItemLike = {
 export type PdfTextStyleLike = {
   ascent?: number;
   descent?: number;
+  /** The text runs from top to bottom. */
+  vertical?: boolean;
 };
 
 /** pdf.js `textContent.styles`, keyed by `item.fontName`. */
@@ -231,6 +235,22 @@ export type RegisteredPageHandle = {
   textDivs?: readonly HTMLElement[];
 };
 
+/** Which part of a page is selected, in runs of its layout. */
+export type PageTextRange = { startRun: number; startOffset: number; endRun: number; endOffset: number };
+
+/** Another way to write the selected text of a page. `textglide/latex` is one. */
+export type PageTextWriter = {
+  /**
+   * Called with the pages of a selection whenever it changes. A copy cannot wait, so whatever takes
+   * time has to be done here.
+   */
+  prepare: (layouts: readonly PageLayout[]) => Promise<void>;
+  /** The text of a part of a page, null for the usual text, undefined while the page is not ready. */
+  write: (layout: PageLayout, range: PageTextRange, options: { dehyphenate?: boolean; normalizeUnicode?: boolean; pages?: readonly PageLayout[] }) => string | null | undefined;
+  /** Called when the host opens another document. */
+  reset: () => void;
+};
+
 export type PdfSelectionOptions = {
   /** Scroll container holding the PDF pages (enables smooth multi-page autoscroll). */
   scroller: HTMLElement;
@@ -248,10 +268,15 @@ export type PdfSelectionOptions = {
   pageCount?: number;
   /** Maximum unmounted page layouts retained in LRU cache (default: 48; selected pages stay pinned). */
   maxCachedPages?: number;
-  /** Rejoin hyphenated line-wrapped words in clean copied text (default: true). */
+  /**
+   * Rejoin words that a line break cut in two (default: true). A hyphen stays where the pages read so far show that it
+   * belongs to the word. With `false` every hyphen at a line end stays, with a space after it.
+   */
   dehyphenate?: boolean;
   /** Normalize ligatures (ﬁ -> fi) and split accents in clean text (default: true). */
   normalizeUnicode?: boolean;
+  /** Writes the text of a selection in another way, such as with formulas as LaTeX (`textglide/latex`). */
+  textWriter?: PageTextWriter;
   /** Show left margin bars on multi-line prose highlights (default: false). */
   marginMarkers?: boolean;
   /** Render built-in SVG overlay per page (default: true). */

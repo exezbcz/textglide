@@ -20,13 +20,14 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 
 function subtractIntervals(a: Interval[], b: Interval[]): Interval[] {
   const result: Interval[] = [];
+  // Both are in order, so what ends before one interval ends before the next ones too
+  let first = 0;
   for (const [left, right] of a) {
     let start = left;
-    for (const [cutLeft, cutRight] of b) {
-      if (cutRight <= start || cutLeft >= right) continue;
-      if (cutLeft > start) result.push([start, cutLeft]);
-      start = Math.max(start, cutRight);
-      if (start >= right) break;
+    while (first < b.length && b[first][1] <= left) first++;
+    for (let i = first; i < b.length && b[i][0] < right; i++) {
+      if (b[i][0] > start) result.push([start, b[i][0]]);
+      start = Math.max(start, b[i][1]);
     }
     if (start < right) result.push([start, right]);
   }
@@ -119,6 +120,8 @@ function snapEdges(boxes: Box[], low: "x" | "y", high: "right" | "bottom", obsta
     if (from === to) continue;
 
     const group = edges.slice(start, end);
+    // Both edges of a box this thin would become one
+    if (group.some(({ box, side }) => side === low && box[high] <= to)) continue;
     const isSafe = (target: number) =>
       group.every(({ box, side, at }) => {
         const grown = side === low ? at - target : target - at;
@@ -270,7 +273,8 @@ export function buildHighlightSilhouette(
     }
   }
 
-  boxes.push(...bridges);
+  // One by one: text printed many times over itself has more of them than a call takes
+  for (const bridge of bridges) boxes.push(bridge);
   boxes.sort((a, b) => a.y - b.y);
 
   const ys = [...new Set(boxes.flatMap((r) => [r.y, r.bottom]))].sort((a, b) => a - b);

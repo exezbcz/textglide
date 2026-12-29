@@ -19,34 +19,32 @@ export type LoadedPdf = {
   destroy: () => Promise<void>;
 };
 
-export async function loadPdfFromUrl(url: string): Promise<LoadedPdf> {
+type LoadOptions = { fontExtraProperties?: boolean };
+
+export async function loadPdfFromUrl(url: string, options?: LoadOptions): Promise<LoadedPdf> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch PDF (${res.status})`);
   const bytes = await res.arrayBuffer();
-  return loadPdfFromBytes(bytes);
+  return loadPdfFromBytes(bytes, options);
 }
 
-export async function loadPdfFromBytes(bytes: ArrayBuffer): Promise<LoadedPdf> {
-  const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)) });
-  const doc = await task.promise;
-  const pageSizes: Array<{ width: number; height: number }> = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const vp = page.getViewport({ scale: 1 });
-    pageSizes.push({ width: vp.width, height: vp.height });
+export async function loadPdfFromBytes(bytes: ArrayBuffer, options: LoadOptions = {}): Promise<LoadedPdf> {
+  const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes.slice(0)), ...options });
+  // A teardown race is no error
+  const destroy = () => task.destroy().catch(() => {});
+  try {
+    const doc = await task.promise;
+    const pageSizes: Array<{ width: number; height: number }> = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 1 });
+      pageSizes.push({ width: vp.width, height: vp.height });
+    }
+    return { doc, numPages: doc.numPages, pageSizes, destroy };
+  } catch (error) {
+    await destroy();
+    throw error;
   }
-  return {
-    doc,
-    numPages: doc.numPages,
-    pageSizes,
-    destroy: async () => {
-      try {
-        await task.destroy();
-      } catch {
-        // Ignore teardown race
-      }
-    },
-  };
 }
 
 export type PageRenderHandle = {
@@ -65,6 +63,7 @@ export function renderPdfPageToDom(options: {
 }): PageRenderHandle {
   let cancelled = false;
   let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+  let layer: { cancel: () => void } | null = null;
 
   const done = (async () => {
     const page = await options.doc.getPage(options.pageNumber);
@@ -95,7 +94,9 @@ export function renderPdfPageToDom(options: {
 
     if (options.official) {
       const { TextLayerBuilder } = await loadViewerComponents();
+      if (cancelled) throw new Error("cancelled");
       const builder = new TextLayerBuilder({ pdfPage: page });
+      layer = builder;
       // The viewer passes null here too, but the published types omit it
       await builder.render({ viewport, images: null } as unknown as Parameters<typeof builder.render>[0]);
       if (cancelled) throw new Error("cancelled");
@@ -107,16 +108,17 @@ export function renderPdfPageToDom(options: {
     if (cancelled) throw new Error("cancelled");
 
     const staging = options.textLayer.ownerDocument.createElement("div");
-    const layer = new pdfjsLib.TextLayer({
+    const own = new pdfjsLib.TextLayer({
       textContentSource: textContent,
       container: staging,
       viewport,
     });
-    await layer.render();
+    layer = own;
+    await own.render();
     if (cancelled) throw new Error("cancelled");
 
     // Stamp original item indices on spans before committing
-    layer.textDivs.forEach((el, idx) => {
+    own.textDivs.forEach((el, idx) => {
       if (el instanceof HTMLElement) {
         el.dataset.itemIndex = String(idx);
       }
@@ -137,7 +139,7 @@ export function renderPdfPageToDom(options: {
       }
     }
 
-    const textDivs = layer.textDivs.filter((el): el is HTMLElement => el instanceof HTMLElement);
+    const textDivs = own.textDivs.filter((el): el is HTMLElement => el instanceof HTMLElement);
     return { items, styles: textContent.styles, textDivs };
   })();
 
@@ -146,6 +148,8 @@ export function renderPdfPageToDom(options: {
     cancel: () => {
       cancelled = true;
       renderTask?.cancel();
+      // The viewer's text layer listens to the whole page until it is told to stop
+      layer?.cancel();
     },
   };
 }

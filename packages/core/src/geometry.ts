@@ -132,7 +132,7 @@ export function clientRectToLogical(
   const t = clamp(box.top, frame.top, fBottom);
   const r = clamp(box.right, frame.left, fRight);
   const b = clamp(box.bottom, frame.top, fBottom);
-  if (r <= l || b <= t) return null;
+  if (!(r > l && b > t)) return null;
   return unrotateRect(
     {
       x: (l - frame.left) / frame.width,

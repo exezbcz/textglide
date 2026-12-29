@@ -67,7 +67,13 @@ export function groupHighlightRects(
     blockId: r.blockId,
   });
 
-  const boxes = selected.filter(isValidRect).map(toPx).sort((a, b) => a.y - b.y || a.x - b.x);
+  // Text printed several times over itself, as some programs do for bold, is one box
+  const places = new Set<string>();
+  const isFirst = (r: HighlightBoxInput) => {
+    const place = [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 8)).join() + `,${r.blockId}`;
+    return !places.has(place) && Boolean(places.add(place));
+  };
+  const boxes = selected.filter(isValidRect).map(toPx).filter(isFirst).sort((a, b) => a.y - b.y || a.x - b.x);
   if (!boxes.length) return [];
 
   const obstacles = unselected.filter(isValidRect).map(toPx);
@@ -216,7 +222,8 @@ function runSliceRects(
   }
 
   // Several boxes for mixed-direction text; a run with a known font is always a single one
-  if (node && node.isConnected && !run.hanging && !run.font && frameBounds && frameBounds.width > 0 && frameBounds.height > 0) {
+  // A host that cuts text up in place leaves a shorter node here
+  if (node && node.isConnected && to <= node.length && !run.hanging && !run.font && frameBounds && frameBounds.width > 0 && frameBounds.height > 0) {
     const range = node.ownerDocument.createRange();
     range.setStart(node, from);
     range.setEnd(node, to);

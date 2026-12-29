@@ -9,7 +9,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "paths": { "textglide": ["../../packages/core/src/index.ts"] }
+    "paths": { "textglide/latex": ["../../packages/core/src/latex/index.ts"], "textglide": ["../../packages/core/src/index.ts"] }
   },
   "include": ["**/*.ts", "../../playwright.config.ts"]
 }

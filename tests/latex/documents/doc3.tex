@@ -1,0 +1,91 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\title{Shrinkage covariance estimates and k-means clustering of daily equity returns}
+\author{Working paper}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We study how the choice of covariance estimator affects the clusters produced by k-means on daily stock returns, and whether those clusters help when building minimum-variance portfolios. In a simulation calibrated to a three-factor model with $N = 120$ assets and $T = 250$ observations, linear shrinkage towards a constant-correlation target raises the agreement with the true sector labels by 18\% compared with the sample covariance and lowers out-of-sample volatility by 9--11\%.
+\end{abstract}
+
+\section{Introduction}
+
+Portfolio construction needs an estimate of the covariance matrix $\Sigma \in \mathbb{R}^{N \times N}$ of asset returns, and it needs it with a precision that the data rarely supports. With $N$ assets the matrix has $N(N + 1)/2$ free parameters---7\,260 for $N = 120$---whereas a year of daily data offers only $T \approx 250$ observations per asset. The sample estimate is unbiased but noisy, and the noise is not innocent: the smallest eigenvalues are biased downwards, and an optimiser happily loads on the corresponding directions.
+
+Clustering assets by return co-movement is a common preprocessing step, used for instance in hierarchical risk parity and in sector-neutral strategies. The question we ask is simple: \emph{does a better covariance estimate give better clusters?} Surprisingly, this is seldom checked.
+
+\section{Estimators}
+
+Let $\mathbf{r}_t \in \mathbb{R}^N$, $t = 1, \ldots, T$, be the vector of returns and $\bar{\mathbf{r}}$ its sample mean. The sample covariance is
+\begin{equation}
+S = \frac{1}{T - 1} \sum_{t=1}^{T} (\mathbf{r}_t - \bar{\mathbf{r}}) (\mathbf{r}_t - \bar{\mathbf{r}})^{\top}.
+\end{equation}
+If the returns were i.i.d.\ with $\Sigma = \sigma^2 I$, the eigenvalues of $S$ would, for large $N$ and $T$ with $q = N/T$ fixed, spread over the Marchenko--Pastur interval
+\[
+\lambda_{\pm} = \sigma^2 \bigl( 1 \pm \sqrt{q} \bigr)^2 .
+\]
+For $q = 0.48$ that interval is roughly $[0.09, 2.87]\,\sigma^2$, so a condition number above 30 appears even though the true matrix has $\kappa(\Sigma) = 1$.
+
+Linear shrinkage replaces $S$ by a convex combination with a structured target $F$,
+\begin{equation}
+\hat{\Sigma}_{\delta} = \delta F + (1 - \delta) S, \qquad \delta \in [0, 1].
+\end{equation}
+We use the constant-correlation target, $F_{ii} = S_{ii}$ and $F_{ij} = \bar{\rho} \sqrt{S_{ii} S_{jj}}$ for $i \neq j$, where $\bar{\rho}$ is the average sample correlation. The intensity is chosen to minimise the expected Frobenius loss,
+\begin{equation}
+\delta^{\ast} = \operatorname*{arg\,min}_{\delta \in [0, 1]} \mathbb{E} \bigl\| \hat{\Sigma}_{\delta} - \Sigma \bigr\|_F^2 ,
+\end{equation}
+which has the closed form $\delta^{\ast} = \max\{0, \min\{\hat{\kappa}/T, 1\}\}$ with a consistent estimate $\hat{\kappa}$ of the ratio of estimation error to target misspecification. In our runs $\delta^{\ast}$ ranged between 0.31 and 0.44.
+
+\section{Clustering}
+
+From any covariance estimate we form correlations $\rho_{ij}$ and the distance
+\[
+d_{ij} = \sqrt{2 (1 - \rho_{ij})},
+\]
+which is a metric on the assets and equals the Euclidean distance between standardised return vectors (up to the factor $\sqrt{T - 1}$). The points $\mathbf{x}_i$ are obtained by classical multidimensional scaling of $D = (d_{ij})$, keeping the first ten coordinates. k-means then solves
+\begin{equation}
+\min_{C_1, \ldots, C_K} \sum_{k=1}^{K} \sum_{i \in C_k} \bigl\| \mathbf{x}_i - \boldsymbol{\mu}_k \bigr\|^2 ,
+\end{equation}
+where $\boldsymbol{\mu}_k = |C_k|^{-1} \sum_{i \in C_k} \mathbf{x}_i$ is the centroid of cluster $C_k$. We use Lloyd's algorithm with k-means++ seeding:
+\begin{enumerate}
+\item choose $\boldsymbol{\mu}_1$ uniformly among the points, and each further centre with probability proportional to $D(\mathbf{x})^2$, the squared distance to the nearest centre chosen so far;
+\item assign every point to its nearest centre;
+\item recompute the centroids, and repeat steps 2--3 until no assignment changes (at most 300 iterations).
+\end{enumerate}
+Each run is restarted 20 times and the partition with the smallest objective is kept.
+
+$K$ is not known in advance. We select it with the average silhouette
+\begin{equation}
+\bar{s} = \frac{1}{N} \sum_{i=1}^{N} \frac{b(i) - a(i)}{\max\{ a(i), b(i) \}},
+\end{equation}
+where $a(i)$ is the mean distance of asset $i$ to its own cluster and $b(i)$ the smallest mean distance to another cluster. Agreement with the true labels is measured by the adjusted Rand index (ARI), which is $0$ for random labels and $1$ for a perfect match.
+
+\section{Portfolios}
+
+Given a covariance estimate $\hat{\Sigma}$, the global minimum-variance portfolio is
+\begin{equation}
+\mathbf{w} = \frac{\hat{\Sigma}^{-1} \mathbf{1}}{\mathbf{1}^{\top} \hat{\Sigma}^{-1} \mathbf{1}},
+\end{equation}
+with realised risk $\sigma_p = (\mathbf{w}^{\top} \Sigma \mathbf{w})^{1/2}$ evaluated under the true $\Sigma$. In the clustered variant we first compute minimum-variance weights within each cluster and then allocate across clusters, again by minimum variance on the $K \times K$ covariance of the cluster portfolios. Short positions are allowed but capped, $|w_i| \leq 5\%$.
+
+\section{Simulation results}
+
+Returns follow $\mathbf{r}_t = B \mathbf{f}_t + \boldsymbol{\varepsilon}_t$ with three factors, $\mathbf{f}_t \sim \mathcal{N}(\mathbf{0}, \Sigma_f)$, idiosyncratic noise $\boldsymbol{\varepsilon}_t \sim \mathcal{N}(\mathbf{0}, \operatorname{diag}(\psi_1^2, \ldots, \psi_N^2))$, and six sectors of 20 stocks each. Annualised volatilities range from 18\% to 35\%. Over 500 replications:
+\begin{align}
+\text{ARI}(S) &= 0.61 \pm 0.07, \\
+\text{ARI}(\hat{\Sigma}_{\delta^{\ast}}) &= 0.72 \pm 0.06,
+\end{align}
+an improvement of 18\%. The silhouette criterion picked the true $K = 6$ in 83\% of the runs with shrinkage and in 64\% without. Out-of-sample, the clustered minimum-variance portfolio built on $\hat{\Sigma}_{\delta^{\ast}}$ had a volatility of 10.4\% against 11.6\% for the sample version, i.e.\ about 10\% lower; the unclustered shrinkage portfolio came in at 10.9\%.
+
+The gains shrink as $T$ grows. At $T = 1\,000$ (four years) the two estimators give an ARI within 0.02 of each other, which matches the intuition that shrinkage helps exactly when $q = N/T$ is not small.
+
+\section{Conclusion}
+
+A better covariance estimate gives noticeably better clusters when data are scarce---a regime that is the rule rather than the exception for daily equity data. The extra cost is negligible: shrinkage is a one-line change, and the rest of the pipeline is untouched.
+
+\end{document}

@@ -1,0 +1,242 @@
+[
+ {
+  "id": "2611.04132v1",
+  "field": "math.AP",
+  "title": "Overdetermined boundary problems for maximal graphs",
+  "set": 1
+ },
+ {
+  "id": "2011.01396v2",
+  "field": "math.NA",
+  "title": "A multipoint stress-flux mixed finite element method for the Stokes-Biot model",
+  "set": 1
+ },
+ {
+  "id": "2611.04165v1",
+  "field": "math.PR",
+  "title": "The Arc Threshold of the Two-Row Ising Torus: Exact Factorization, an Algebraic Critical Coupling, Uniformity in the Circumference, and the Rate of Convergence",
+  "set": 1
+ },
+ {
+  "id": "2011.01427v2",
+  "field": "math.AG",
+  "title": "Positivity of the second exterior power of the tangent bundles",
+  "set": 1
+ },
+ {
+  "id": "2611.04171v2",
+  "field": "math.OC",
+  "title": "Descending Everest, Part II: Oracle Complexity of Minimizing a Sum of Convex $(L_0,L_1)$-Smooth Functions",
+  "set": 1
+ },
+ {
+  "id": "2011.01467v2",
+  "field": "math.CO",
+  "title": "Semi-invariants of Binary Forms Pertaining to a Unimodality Theorem of Reiner and Stanton",
+  "set": 1
+ },
+ {
+  "id": "2611.04450v1",
+  "field": "math.ST",
+  "title": "A Bayesian-Geometric Reading of Classical Model-Based Optimal Design",
+  "set": 1
+ },
+ {
+  "id": "2011.01516v3",
+  "field": "stat.ML",
+  "title": "Quadratic Metric Elicitation for Fairness and Beyond",
+  "set": 1
+ },
+ {
+  "id": "2611.04097v1",
+  "field": "cs.LG",
+  "title": "ScaleTraj: Scale-Decomposed Human Trajectory Generation",
+  "set": 1
+ },
+ {
+  "id": "2011.01600v1",
+  "field": "cs.IT",
+  "title": "Nonexistence of perfect permutation codes under the Kendall τ-metric",
+  "set": 1
+ },
+ {
+  "id": "2611.04094v1",
+  "field": "cs.DS",
+  "title": "A Constant-Factor Approximation for Capacitated Facility Location with Outliers",
+  "set": 1
+ },
+ {
+  "id": "2011.01391v1",
+  "field": "cs.CV",
+  "title": "Parameter Efficient Deep Neural Networks with Bilinear Projections",
+  "set": 1
+ },
+ {
+  "id": "2611.04125v2",
+  "field": "eess.SP",
+  "title": "Reconfigurable Antenna-Enhanced ISAC: A Unified Perspective on Electromagnetic Adaptation",
+  "set": 1
+ },
+ {
+  "id": "2011.01587v2",
+  "field": "hep-th",
+  "title": "The Coulomb and Higgs Branches of $\\mathcal{N}=1$ Theories of Class $\\mathcal{S}_k$",
+  "set": 1
+ },
+ {
+  "id": "2611.04105v1",
+  "field": "quant-ph",
+  "title": "Anti-distinguishability of quantum channels",
+  "set": 1
+ },
+ {
+  "id": "2011.01517v2",
+  "field": "gr-qc",
+  "title": "Weak gravity on a $Λ$CDM background",
+  "set": 1
+ },
+ {
+  "id": "2611.04388v1",
+  "field": "cond-mat.stat-mech",
+  "title": "Capillary Coarsening Drives Re-entrant Statistical Transitions in Early Coffee-Ring Growth",
+  "set": 1
+ },
+ {
+  "id": "2011.01639v1",
+  "field": "physics.flu-dyn",
+  "title": "A review on turbulent and vortical flow analyses via complex networks",
+  "set": 1
+ },
+ {
+  "id": "2611.04826v1",
+  "field": "q-fin.MF",
+  "title": "Safe Portfolio Learning from Untrusted Predictions: Signed Trust, Abstention, and Cross-Universe Polarity Failure",
+  "set": 1
+ },
+ {
+  "id": "2011.02740v1",
+  "field": "econ.TH",
+  "title": "The Evolution of Status Preferences in Anti-Coordination Games",
+  "set": 1
+ },
+ {
+  "id": "2011.04938v2",
+  "field": "math.AP",
+  "title": "On the existence and uniqueness of weak solutions to time-fractional elliptic equations with time-dependent variable coefficients",
+  "set": 2
+ },
+ {
+  "id": "2611.13419v1",
+  "field": "math.NA",
+  "title": "Neumann Series of Bessel Functions for a Quadratic Sturm--Liouville Pencil",
+  "set": 2
+ },
+ {
+  "id": "2011.05571v1",
+  "field": "math.PR",
+  "title": "Averaging principle and normal deviations for multi-scale stochastic hyperbolic-parabolic equations",
+  "set": 2
+ },
+ {
+  "id": "2612.35418v1",
+  "field": "math.AG",
+  "title": "Transformations of Lauricella's $F_D$ and Correspondences between Hyperelliptic Curves",
+  "set": 2
+ },
+ {
+  "id": "2011.04866v2",
+  "field": "math.OC",
+  "title": "A Sequential Descent Method for Global Optimization",
+  "set": 2
+ },
+ {
+  "id": "2611.13394v1",
+  "field": "math.CO",
+  "title": "Edge-coloring spectra of odd-fold graph covers and counterexamples to a conjecture",
+  "set": 2
+ },
+ {
+  "id": "2011.04907v2",
+  "field": "math.ST",
+  "title": "A Statistical Perspective on Coreset Density Estimation",
+  "set": 2
+ },
+ {
+  "id": "2611.13485v1",
+  "field": "stat.ML",
+  "title": "Differentially Private Statistical Inference for Rankings from Pairwise Comparisons",
+  "set": 2
+ },
+ {
+  "id": "2011.04868v2",
+  "field": "cs.LG",
+  "title": "Neural Network Compression Via Sparse Optimization",
+  "set": 2
+ },
+ {
+  "id": "2611.13397v1",
+  "field": "cs.IT",
+  "title": "The Optimal Constant for One-Shot Channel Simulation and Strong Functional Representation Lemma",
+  "set": 2
+ },
+ {
+  "id": "2011.05181v2",
+  "field": "cs.DS",
+  "title": "Speed-Robust Scheduling -- Sand, Bricks, and Rocks",
+  "set": 2
+ },
+ {
+  "id": "2611.13384v1",
+  "field": "cs.CV",
+  "title": "How Hyperbolic Are Hyperbolic Vision-Language Models?",
+  "set": 2
+ },
+ {
+  "id": "2011.04859v1",
+  "field": "eess.SP",
+  "title": "Spectral Efficiency vs Complexity in Downlink Algorithms for Reconfigurable Intelligent Surfaces",
+  "set": 2
+ },
+ {
+  "id": "2611.13444v1",
+  "field": "hep-th",
+  "title": "Giant Graviton Correlators: From Non-maximal to Dual, Bootstrap and Hidden Symmetry",
+  "set": 2
+ },
+ {
+  "id": "2011.04885v2",
+  "field": "quant-ph",
+  "title": "Absorption-Based Diamond Spin Microscopy on a Plasmonic Quantum Metasurface",
+  "set": 2
+ },
+ {
+  "id": "2611.13462v3",
+  "field": "gr-qc",
+  "title": "The out-state of scalar-induced gravitational waves",
+  "set": 2
+ },
+ {
+  "id": "2011.05567v1",
+  "field": "cond-mat.stat-mech",
+  "title": "Monte Carlo renormalization group calculation for the d=3 Ising Model using a modified transformation",
+  "set": 2
+ },
+ {
+  "id": "2611.13399v1",
+  "field": "physics.flu-dyn",
+  "title": "Lift-element-based dynamic network of vortex gust-airfoil interactions",
+  "set": 2
+ },
+ {
+  "id": "2011.05023v2",
+  "field": "q-fin.MF",
+  "title": "A Note on Utility Indifference Pricing with Delayed Information",
+  "set": 2
+ },
+ {
+  "id": "2611.13450v1",
+  "field": "econ.TH",
+  "title": "Feedback Design in the Shadow of Strategic Communication",
+  "set": 2
+ }
+]

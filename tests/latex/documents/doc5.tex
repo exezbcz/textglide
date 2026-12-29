@@ -1,0 +1,125 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+
+\title{How Many Nurses at the Triage Desk?\\ A Worked Example in Elementary Queueing Theory}
+\author{M.~Novak \and J.~Horvath}
+\date{Technical note 2023-07, revised March 2024}
+
+\begin{document}
+\maketitle
+
+\section{Motivation}
+
+Crowding in emergency departments (EDs) has been reported in many countries since the late 1990s. A large share of the waiting happens before a patient is seen by anyone: in the department studied here, the median time from arrival to the end of triage was 14 minutes in 2019, and 9.5\% of patients waited longer than 30 minutes. Triage is a short, standardised assessment, which makes it a natural candidate for simple stochastic models.
+
+This note shows how far one gets with two classical results, the formula for the $M/M/1$ queue and the Erlang~C formula for $M/M/c$,\footnote{In Kendall's notation, introduced in 1953, $A/B/c$ denotes the inter-arrival distribution~$A$, the service-time distribution~$B$ and the number of servers~$c$; the letter $M$ stands for ``Markovian'', i.e.\ exponential.} together with Little's law. We make the following standard assumptions:
+\begin{enumerate}
+  \item patients arrive according to a Poisson process with rate $\lambda$ (patients per hour);
+  \item triage times are independent and exponentially distributed with mean $1/\mu$;
+  \item there are $c$ identical nurses, and patients are served first-come, first-served;
+  \item the waiting room is large enough that nobody is turned away.
+\end{enumerate}
+Assumption~3 ignores the priority given to patients who arrive by ambulance; we return to this point in Section~5.
+
+\section{A single server}
+
+With one nurse ($c = 1$) the number $N$ of patients in the system is a birth--death process. Its stationary distribution exists if and only if the \emph{traffic intensity} $\rho = \lambda/\mu$ is below one, and then
+\begin{equation}
+  \Pr(N = n) = (1 - \rho)\,\rho^{n}, \qquad n = 0, 1, 2, \ldots
+  \label{eq:geom}
+\end{equation}
+The mean number in the system and the mean time spent in it follow directly:
+\begin{align}
+  L &= \sum_{n=0}^{\infty} n (1-\rho)\rho^n = \frac{\rho}{1 - \rho}, \label{eq:L}\\
+  W &= \frac{L}{\lambda} = \frac{1}{\mu - \lambda}. \label{eq:W}
+\end{align}
+The first equality in \eqref{eq:W} is an instance of \emph{Little's law},
+\[
+  L = \lambda W ,
+\]
+which holds for essentially any stable queue, whatever the arrival and service distributions \cite{little}. Applied to the waiting line alone it gives $L_q = \lambda W_q$.
+
+Formula \eqref{eq:L} explains the well-known non-linearity of congestion: going from $\rho = 0.8$ to $\rho = 0.9$ raises $L$ from $4$ to $9$, an increase of 125\% for a 12.5\% increase in load.
+
+\section{Several servers: the Erlang~C formula}
+
+Let $a = \lambda/\mu$ denote the offered load, measured in erlangs, and let $\rho = a/c$ be the utilisation of each nurse. For $\rho < 1$ the probability that an arriving patient has to wait is given by the Erlang~C formula
+\begin{equation}
+  C(c, a) = \frac{\dfrac{a^c}{c!}\,\dfrac{c}{c - a}}
+                 {\displaystyle\sum_{k=0}^{c-1} \frac{a^k}{k!} + \frac{a^c}{c!}\,\frac{c}{c - a}} .
+  \label{eq:erlangc}
+\end{equation}
+Given that a patient waits, the waiting time is exponential with rate $c\mu - \lambda$. Hence
+\begin{gather}
+  W_q = \frac{C(c,a)}{c\mu - \lambda}, \qquad L_q = \lambda W_q, \label{eq:wq}\\
+  \Pr(W_q > t) = C(c, a)\, e^{-(c\mu - \lambda)t}, \qquad t \geq 0. \label{eq:tail}
+\end{gather}
+The tail formula \eqref{eq:tail} is the one managers usually care about, because service targets are stated as percentiles, e.g.\ ``95\% of patients triaged within 10 minutes''.
+
+For numerical work it is better not to evaluate \eqref{eq:erlangc} directly, since $a^c/c!$ overflows for large $c$. A stable alternative uses the Erlang~B recursion
+\[
+  B(0, a) = 1, \qquad B(k, a) = \frac{a\,B(k-1, a)}{k + a\,B(k-1, a)}, \quad k = 1, \ldots, c,
+\]
+followed by
+\[
+  C(c, a) = \frac{c\,B(c, a)}{c - a\bigl(1 - B(c, a)\bigr)} .
+\]
+Both steps take $O(c)$ operations, and all intermediate values lie in $[0, 1]$.
+
+\section{A worked staffing example}
+
+In 2019 the department registered 78{,}840 arrivals, or $\lambda = 9$ patients per hour on average.\footnote{This is a yearly average. The hourly rate varied between roughly 4 at night and 14 around noon, so in practice the calculation is repeated for each shift.} The mean triage time was 15~min, so $\mu = 4\ \mathrm{h}^{-1}$ and $a = 2.25$ erlangs. Stability requires $c > a$, so at least three nurses are needed. Table~\ref{tab:staff} lists the main performance measures for $c = 3, 4, 5$.
+
+\begin{table}[h]
+  \centering
+  \caption{Performance of the triage desk for $\lambda = 9\ \mathrm{h}^{-1}$ and $\mu = 4\ \mathrm{h}^{-1}$.}
+  \label{tab:staff}
+  \medskip
+  \begin{tabular}{cccccc}
+    \hline
+    $c$ & $\rho = a/c$ & $C(c, a)$ & $L_q$ & $W_q$ (min) & $\Pr(W_q > 10\ \text{min})$ \\
+    \hline
+    3 & 0.750 & 0.568 & 1.70 & 11.4 & 34.4\% \\
+    4 & 0.563 & 0.241 & 0.31 & 2.07 & 7.5\% \\
+    5 & 0.450 & 0.091 & 0.07 & 0.50 & 1.5\% \\
+    \hline
+  \end{tabular}
+\end{table}
+
+For $c = 4$ the computation runs as follows:
+\begin{align*}
+  \sum_{k=0}^{3} \frac{a^k}{k!} &= 1 + 2.25 + 2.531 + 1.898 = 7.680, \\
+  \frac{a^4}{4!}\,\frac{4}{4 - a} &= 1.068 \times \frac{4}{1.75} = 2.441, \\
+  C(4, 2.25) &= \frac{2.441}{7.680 + 2.441} = 0.241,
+\end{align*}
+and then $W_q = 0.241/(16 - 9)\ \mathrm{h} = 0.0345\ \mathrm{h} \approx 2.07$~min by \eqref{eq:wq}.
+
+With three nurses the mean wait looks acceptable on paper, 11.4~min, but more than a third of patients wait over 10~minutes. A fourth nurse reduces this fraction to 7.5\%, which meets a 90th-percentile target but not a 95th-percentile one; a fifth nurse brings it down to 1.5\%. The marginal benefit of the fifth nurse, about 6 percentage points, is much smaller than that of the fourth, about 27 points.
+
+\section{Caveats}
+
+The model is deliberately crude. The following departures from the assumptions matter most in practice:
+\begin{itemize}
+  \item \textbf{Non-exponential service.} Triage times are less variable than an exponential distribution. For a single server, Kingman's heavy-traffic approximation \cite{kingman}
+  \[
+    \mathbb{E}[W_q] \approx \frac{\rho}{1-\rho} \cdot \frac{c_a^2 + c_s^2}{2} \cdot \frac{1}{\mu}
+  \]
+  shows the effect, where $c_a$ and $c_s$ are the coefficients of variation of inter-arrival and service times. With $c_a = 1$ and a measured $c_s \approx 0.6$, the factor $(c_a^2 + c_s^2)/2 = 0.68$ lowers the predicted wait by about 32\%.
+  \item \textbf{Time-varying arrivals.} Stationary formulas evaluated at the daily mean underestimate congestion at the noon peak, when $\lambda \approx 14\ \mathrm{h}^{-1}$ and four nurses give $\rho = 0.875$.
+  \item \textbf{Priorities.} About 18\% of patients arrive by ambulance and bypass the queue. Under a non-preemptive priority rule the walk-in patients see a longer wait than \eqref{eq:wq} predicts.
+  \item \textbf{Abandonment.} In 2019, 2.1\% of patients left without being seen. Models with impatient customers, such as the Erlang~A model, account for this and give somewhat shorter waits for those who stay \cite{gross}.
+\end{itemize}
+
+Despite these limitations, the calculation in Section~4 was a useful starting point. The department moved from three to four triage nurses on weekday day shifts in autumn 2023, and the share of patients waiting more than 10~min fell from 31\% to 9\% over the first six months, close to the 7.5\% predicted in Table~\ref{tab:staff}.
+
+\begin{thebibliography}{9}
+\bibitem{little} J.~D.~C. Little, A proof for the queuing formula $L = \lambda W$, \emph{Operations Research} \textbf{9} (1961), 383--387.
+\bibitem{kingman} J.~F.~C. Kingman, The single server queue in heavy traffic, \emph{Proc.\ Cambridge Philos.\ Soc.} \textbf{57} (1961), 902--904.
+\bibitem{gross} D.~Gross, J.~F. Shortle, J.~M. Thompson and C.~M. Harris, \emph{Fundamentals of Queueing Theory}, 4th ed., Wiley, 2008.
+\end{thebibliography}
+
+\end{document}

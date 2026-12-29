@@ -1,6 +1,6 @@
 # textglide
 
-**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 31 KB, no dependencies.
+**Clean text selection for PDF.js.** textglide is a free, open source add-on that takes over text selection in [PDF.js](https://github.com/mozilla/pdf.js). It draws one clean outline and copies text as paragraphs. 43 KB, no dependencies.
 
 [![The same drag over the same page. PDF.js on the left paints overlapping boxes, textglide on the right paints one shape.](https://raw.githubusercontent.com/exezbcz/textglide/main/.github/compare.webp)](https://ondrejpulc.com/textglide)
 
@@ -77,7 +77,7 @@ Everything runs in the browser. There are pictures of each step [on the site](ht
 
 ## What it costs
 
-textglide adds 31 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
+textglide adds 43 KB (minified and gzipped) to PDF.js, which is about 570 KB with its worker and viewer.
 
 On a page with 3,000 words, a drag takes **67% less work** than with PDF.js alone. On short pages it is about the same. Main-thread work per mouse move while selecting, in milliseconds:
 
@@ -94,11 +94,45 @@ Each page is also read once, after PDF.js has drawn it. That takes 5 to 7 ms on 
 ## What it does
 
 - **Selection across pages** that survives zoom and pages leaving the screen, with smooth autoscroll.
-- **Columns.** A drag stays in its column until you clearly cross into the next one. Watermarks and margin stamps are left out.
+- **Columns.** A drag stays in its column, or in its box of a form, until you clearly cross into the next one. Watermarks and margin stamps are left out.
 - **Math.** Fractions, matrices, roots and large brackets are covered by one shape.
 - **Clicks and keys.** Double-click a word, triple-click a line, four clicks for a paragraph. Shift+click, Shift+arrows and Cmd/Ctrl+A work.
-- **Touch.** Long-press selection uses the system handles.
-- **Clean copy.** Rejoins hyphenated words and wrapped lines, and repairs ligatures and split accents.
+- **Touch.** A long press selects a word, and the handles of the phone move both ends. On an iPhone there is one highlight, not that of the system on top of ours.
+- **Clean copy.** Rejoins [hyphenated words](#hyphens-at-line-ends) and wrapped lines, and repairs ligatures and split accents.
+
+## Formulas as LaTeX (experimental)
+
+Off unless you ask for it. Selecting a fraction and copying it then gives `\frac{x}{y}`, as `$…$` inside a line and `$$…$$` on its own.
+
+```js
+import { latexCopy } from "textglide/latex";
+
+// Once per viewer
+attachTextglide(viewer, { textWriter: latexCopy({ getPage: (n) => viewer.pdfDocument?.getPage(n) }) });
+// For every document. Without fontExtraProperties, newer versions of PDF.js copy formulas as characters
+viewer.setDocument(await pdfjsLib.getDocument({ url, fontExtraProperties: true }).promise);
+```
+
+- It uses the MathML in the PDF where there is some, and otherwise works the formula out from where its letters and lines stand. There is no model and nothing to download.
+- A formula it does not fully understand copies as characters, as without this option.
+- **It is not always right.** In 20 papers it had never seen, 89% of the formulas came out correct, 8.5% as characters and 2.5% wrong. Check the ones that matter. [How this was measured](https://github.com/exezbcz/textglide/blob/main/bench/README.md#formulas).
+- A selection of whole symbols copies exactly that part. One that cuts through a fraction, root or matrix copies as characters.
+- It adds 41 KB (gzipped), only for those who import it.
+
+## Hyphens at line ends
+
+A PDF does not say whether "third-" at the end of a line is a broken word or a real hyphen. textglide looks at how the document writes the word elsewhere, on the pages that were read so far. If it cannot tell, it takes the word for a broken one and joins it.
+
+| `dehyphenate` | "contin-" + "uous" | "third-" + "party" |
+| --- | --- | --- |
+| `true` (default) | continuous | third-party, or thirdparty if nothing else in the text shows the hyphen |
+| `false` | contin- uous | third- party |
+
+```js
+attachTextglide(viewer, { dehyphenate: false });
+```
+
+`createPdfSelection` takes the same option.
 
 ## Theming
 
@@ -130,13 +164,17 @@ Set `marginMarkers: true` to add a thin bar in the margin, in `--textglide-bar-c
 - **Copy events.** textglide answers Cmd/Ctrl+C itself while it has a selection. To change what is copied, add a capture listener for `copy` on `window` and call `preventDefault()`.
 - **Scanned PDFs** need a text layer (OCR) first, as in PDF.js.
 - **PDF.js version.** Versions 5.6.83 to 6.2.107 have a [serious security hole](https://github.com/advisories/GHSA-hq66-cqwq-w95j). Use 6.2.108 or newer, above all if people can open their own files.
-- **Tested** with PDF.js 6.5, and with 5.7 for older installs, in Chromium and WebKit, with real pointer input. Firefox is not covered yet, and touch handles have not been tested on physical iOS or Android devices.
+- **Tested** with PDF.js 6.5 in Chromium, WebKit and Firefox, and with 5.7 for older installs in Chromium and WebKit, with real pointer input. Long presses, handles, zooming and copying were also tried by hand in the iPhone simulator (iOS 26.3) and in an Android 15 emulator (Chrome 124). Nothing has been tested on physical phones yet.
 
 ## Known gaps
 
-- Formulas copy as characters, not LaTeX, and the parts of a fraction can come out in the wrong order. Dragging across a fraction can briefly step back a few characters.
-- A real hyphen at the end of a line is lost when the word is rejoined, so "full-width" can paste as "fullwidth".
+- Without the [LaTeX option](#formulas-as-latex-experimental), formulas copy as characters, and the parts of a fraction can come out in the wrong order. Dragging across a fraction can briefly step back a few characters.
+- With the LaTeX option, about 1 formula in 40 comes out wrong in papers it has never seen, and more with a font it does not know. Word, InDesign and scanned books were not measured.
+- Some real hyphens at the end of a line are still lost, so "full-width" can paste as "fullwidth". In 96 test documents it was about one in six, and more than one in three where only that page had been read. [How hyphens are told apart](#hyphens-at-line-ends).
+- Boxes of a form are told apart by text that wraps in them. Boxes with only a line or two of text can still be read together with the box next to them.
+- A table of words is read row by row if every cell is one line and the rows stand clear of each other. With tight rows it can be read column by column, and cells that hold several lines each can still be read straight across, line by line.
 - Paragraph breaks in copied text are worked out from spacing. In math-heavy PDFs one can go missing.
+- On Android, a handle that is dragged over blank space goes where Chrome puts it, as in PDF.js, because Chrome does not tell the page where the finger is. On an iPhone, a selection over several pages shows the highlight of the system, and so does every selection before iOS 26. That one can also mark formulas elsewhere on the page. The copied text is right all the same.
 - Landscape pages with two columns are sometimes read straight across.
 - On pages with text turned by 90°, lines can be read in the wrong order.
 - LaTeX sets a wider space after a full stop. PDF.js does not report it, so on such a line the highlight can start or end about a pixel off.

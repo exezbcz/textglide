@@ -16,13 +16,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "textglide/styles.css": path.join(coreSrc, "styles.css"),
+      "textglide/latex": path.join(coreSrc, "latex/index.ts"),
       "textglide": path.join(coreSrc, "index.ts"),
     },
   },
   // Found up front: a dependency discovered mid-run would make vite reload the page under a test.
   optimizeDeps: { include: ["pdfjs-dist", "pdfjs-dist/web/pdf_viewer.mjs"] },
   server: {
-    port: 5189,
+    port: Number(process.env.E2E_PORT ?? 5189),
     strictPort: true,
     // A source edit halfway through a run must never reload the page under a test.
     hmr: false,

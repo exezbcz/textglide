@@ -9,11 +9,13 @@
  *   virtual  1: mount only pages that intersect the viewport, unmount the rest
  *   hidden   1: the scroller is display:none until `h.show()`
  *   viewercopy  1: add the `copy` handler PDF.js's TextLayerBuilder puts on every text layer
+ *   latex    1: copy formulas as LaTeX | noextra: the same, with PDF.js not asked for its fonts' details
  *   pages    comma-separated pages to mount at first (default: all)
  */
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { createPdfSelection, type DocumentSelection } from "textglide";
+import { latexCopy } from "textglide/latex";
 import "textglide/styles.css";
 import { SYNTHETIC, type SyntheticPage } from "./synthetic.ts";
 
@@ -24,6 +26,7 @@ const docName = params.get("doc") ?? "latex-splines";
 const lateCanvas = params.get("canvas") === "late";
 const virtual = params.get("virtual") === "1";
 const viewerCopy = params.get("viewercopy") === "1";
+const withoutDivs = params.get("textdivs") === "none";
 const synthetic: SyntheticPage[] | undefined = SYNTHETIC[docName];
 
 const scroller = document.getElementById("scroller") as HTMLDivElement;
@@ -47,8 +50,10 @@ const log = (type: EventLog["type"], sel: DocumentSelection | null) =>
     focus: sel ? `${sel.focus.page}:${sel.focus.runIndex}:${sel.focus.offset}` : null,
   });
 
+const latex = params.get("latex");
 const ctrl = createPdfSelection({
   scroller,
+  textWriter: latex ? latexCopy({ getPage: (n) => pdf?.getPage(n) }) : undefined,
   onChange: (s) => log("change", s),
   onComplete: (s) => log("complete", s),
   onClear: () => log("clear", null),
@@ -61,7 +66,7 @@ const pageEls = new Map<number, HTMLDivElement>();
 
 type Mounted = {
   textLayer: HTMLDivElement;
-  canvas: HTMLCanvasElement;
+  canvas: HTMLCanvasElement; items: Array<{ str?: string; hasEOL?: boolean }>;
   /** Text div for each source item index. */
   divs: Map<number, HTMLElement>;
   paint: () => Promise<void>;
@@ -175,8 +180,8 @@ async function doMount(n: number): Promise<void> {
   if (!lateCanvas) await paint();
   await sizePage(n);
   pageEl.replaceChildren(canvas, textLayer);
-  const unregister = ctrl.registerPage({ page: n, pageElement: pageEl, textLayer, canvas, items, textDivs });
-  mounted.set(n, { textLayer, canvas, divs, paint, unregister });
+  const unregister = ctrl.registerPage({ page: n, pageElement: pageEl, textLayer, canvas, items, ...(withoutDivs ? {} : { textDivs }) });
+  mounted.set(n, { textLayer, canvas, items, divs, paint, unregister });
 }
 
 function mountPage(n: number): Promise<void> {
@@ -217,6 +222,7 @@ function runs(n: number) {
     runIndex: r.runIndex,
     itemIndex: r.itemIndex,
     text: r.text,
+    itemText: mounted.get(n)?.items[r.itemIndex]?.str,
     lineId: r.lineId,
     blockId: r.blockId,
     paragraphId: r.paragraphId,
@@ -341,11 +347,19 @@ const h = {
       await mountPage(n);
     }
   },
+  /** Whether this version of PDF.js tells the names of fonts without `fontExtraProperties`. */
+  tellsFontNames: async () => {
+    const page = await pdf!.getPage(1);
+    const { fnArray, argsArray } = await page.getOperatorList();
+    const id = argsArray[fnArray.indexOf(pdfjs.OPS.setFont)][0];
+    const font = await new Promise<{ name?: string }>((done) => void page.commonObjs.get(id, done));
+    return Boolean(font.name);
+  },
   ready: (async () => {
     if (synthetic) pageCount = synthetic.length;
     else {
       const data = await (await fetch(`/samples/${docName}.pdf`)).arrayBuffer();
-      pdf = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+      pdf = await pdfjs.getDocument({ data: new Uint8Array(data), fontExtraProperties: latex === "1" }).promise;
       pageCount = pdf.numPages;
     }
     for (let n = 1; n <= pageCount; n++) {

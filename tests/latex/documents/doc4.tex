@@ -1,0 +1,151 @@
+\documentclass[10pt]{article}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[letterpaper,margin=1in]{geometry}
+
+\title{Uniform Convergence and the Interchange of Limits}
+\author{Supplementary notes for Analysis~II}
+\date{Winter term 2024/25}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+Many of the functions met in a first course in analysis are defined as limits: power series, Fourier series, integrals depending on a parameter, and solutions of differential equations obtained by successive approximation. A recurring question is whether properties such as continuity, integrability or differentiability survive the passage to the limit. The answer depends on the \emph{mode} of convergence. Cauchy's textbook of 1821 asserted that a convergent series of continuous functions has a continuous sum; Abel objected in 1826, and the issue was settled by Weierstrass's school.
+
+Throughout, $I \subseteq \mathbb{R}$ is an interval, $(f_n)_{n \geq 1}$ is a sequence of real-valued functions on $I$, and $f \colon I \to \mathbb{R}$. For a bounded function $g$ we write
+\begin{equation}\label{eq:supnorm}
+  \|g\|_\infty = \sup_{x \in I} |g(x)|
+\end{equation}
+for its sup-norm. Section~2 compares the two modes of convergence, Section~3 states the three interchange theorems, and Section~4 applies them to a classical example. Standard references are \cite{rudin} and \cite{bartle}.
+
+\section{Pointwise and uniform convergence}
+
+\medskip\noindent
+\textbf{Definition 2.1.} The sequence $(f_n)$ converges \emph{pointwise} to $f$ on $I$ if $f_n(x) \to f(x)$ for every $x \in I$. It converges \emph{uniformly} to $f$ on $I$ if
+\begin{equation}\label{eq:uniform}
+  \lim_{n \to \infty} \sup_{x \in I} |f_n(x) - f(x)| = 0 .
+\end{equation}
+
+In terms of quantifiers, uniform convergence means that for every $\varepsilon > 0$ there is an index $N = N(\varepsilon)$, independent of $x$, such that $|f_n(x) - f(x)| < \varepsilon$ for all $n \geq N$ and all $x \in I$. For pointwise convergence the index may depend on both $\varepsilon$ and $x$.
+
+\medskip\noindent
+\textbf{Example 2.2.} Let $f_n(x) = x^n$ on $I = [0,1]$. Then
+\begin{equation}\label{eq:xn}
+  \lim_{n \to \infty} x^n =
+  \begin{cases}
+    0, & 0 \leq x < 1, \\
+    1, & x = 1,
+  \end{cases}
+\end{equation}
+so the limit is discontinuous although every $f_n$ is a polynomial. The convergence is not uniform, since $\sup_{0 \le x < 1} x^n = 1$ for every $n$. On a smaller interval $[0, q]$ with $0 < q < 1$, however, $\|f_n\|_\infty = q^n \to 0$, and the convergence is uniform.
+
+\medskip\noindent
+\textbf{Theorem 2.3} (Weierstrass $M$-test)\textbf{.}
+\textit{Let $g_k \colon I \to \mathbb{R}$ satisfy $|g_k(x)| \leq M_k$ for all $x \in I$, where $\sum_{k} M_k < \infty$. Then the series $\sum_{k=1}^{\infty} g_k$ converges absolutely and uniformly on $I$.}
+
+\medskip\noindent
+\textit{Proof.} For each $x$ the series converges absolutely by comparison. If $S_n$ denotes the $n$-th partial sum and $S$ its limit, then for every $x \in I$
+\begin{equation}\label{eq:tail}
+  |S(x) - S_n(x)| \leq \sum_{k = n+1}^{\infty} |g_k(x)| \leq \sum_{k=n+1}^{\infty} M_k ,
+\end{equation}
+and the right-hand side is the tail of a convergent series, which tends to $0$ independently of $x$. \hfill $\square$
+
+\section{Interchanging limits}
+
+The three results below are the main reason for introducing uniform convergence. They are stated for sequences; the corresponding statements for series follow by applying them to the partial sums.
+
+\medskip\noindent
+\textbf{Theorem 3.1.}
+\textit{If each $f_n$ is continuous at $x_0 \in I$ and $f_n \to f$ uniformly on $I$, then $f$ is continuous at $x_0$.}
+
+\medskip\noindent
+\textit{Proof.} Let $\varepsilon > 0$ and choose $N$ with $\|f_N - f\|_\infty < \varepsilon/3$. By continuity of $f_N$ there is $\delta > 0$ such that $|f_N(x) - f_N(x_0)| < \varepsilon/3$ whenever $|x - x_0| < \delta$. For such $x$,
+\begin{align}
+  |f(x) - f(x_0)|
+  &\leq |f(x) - f_N(x)| + |f_N(x) - f_N(x_0)| + |f_N(x_0) - f(x_0)| \nonumber \\
+  &< \frac{\varepsilon}{3} + \frac{\varepsilon}{3} + \frac{\varepsilon}{3} = \varepsilon . \label{eq:eps3}
+\end{align}
+This ``$\varepsilon/3$ argument'' is the prototype of many proofs in analysis. \hfill $\square$
+
+\medskip\noindent
+\textbf{Theorem 3.2.}
+\textit{Let $f_n \colon [a,b] \to \mathbb{R}$ be Riemann integrable and $f_n \to f$ uniformly on $[a,b]$. Then $f$ is Riemann integrable and}
+\begin{equation}\label{eq:intlim}
+  \lim_{n \to \infty} \int_a^b f_n(x)\,dx = \int_a^b f(x)\,dx .
+\end{equation}
+
+The estimate behind \eqref{eq:intlim} is simply
+\[
+  \left| \int_a^b f_n(x)\,dx - \int_a^b f(x)\,dx \right|
+  \leq \int_a^b |f_n(x) - f(x)|\,dx \leq (b - a)\,\|f_n - f\|_\infty .
+\]
+Without uniformity the conclusion may fail. The functions $f_n(x) = n^2 x e^{-nx}$ on $[0,1]$ converge pointwise to $0$, yet an integration by parts gives
+\begin{equation}\label{eq:counter}
+  \int_0^1 n^2 x e^{-nx}\,dx = 1 - (n+1)e^{-n} \longrightarrow 1 \neq 0 .
+\end{equation}
+Here $\|f_n\|_\infty = f_n(1/n) = n/e$, so the sup-norms are not even bounded.
+
+\medskip\noindent
+\textbf{Theorem 3.3.}
+\textit{Let $f_n \in C^1([a,b])$. Suppose that $(f_n(x_0))$ converges for some $x_0 \in [a,b]$ and that $(f_n')$ converges uniformly on $[a,b]$ to a function $g$. Then $(f_n)$ converges uniformly to a differentiable function $f$, and $f' = g$.}
+
+\medskip
+Uniform convergence of $(f_n)$ itself is not enough: $f_n(x) = n^{-1/2}\sin(nx)$ tends to $0$ uniformly on $\mathbb{R}$, with $\|f_n\|_\infty = n^{-1/2}$, but $f_n'(x) = \sqrt{n}\cos(nx)$ does not converge at $x = 0$.
+
+\medskip\noindent
+\textbf{Corollary 3.4.}
+\textit{A power series $\sum_{k \geq 0} a_k (x - c)^k$ with radius of convergence $R > 0$ may be differentiated and integrated term by term on $(c - R, c + R)$. In particular,}
+\begin{gather}
+  \frac{d}{dx} \sum_{k=0}^{\infty} a_k (x-c)^k = \sum_{k=1}^{\infty} k\, a_k (x-c)^{k-1}, \label{eq:diffseries} \\
+  \int_c^x \sum_{k=0}^{\infty} a_k (t-c)^k \, dt = \sum_{k=0}^{\infty} \frac{a_k}{k+1} (x-c)^{k+1}. \label{eq:intseries}
+\end{gather}
+
+For instance, integrating the geometric series $\frac{1}{1+t^2} = \sum_{k \ge 0} (-1)^k t^{2k}$ from $0$ to $x$ and using \eqref{eq:intseries} gives
+\[
+  \arctan x = x - \frac{x^3}{3} + \frac{x^5}{5} - \cdots = \sum_{k=0}^{\infty} \frac{(-1)^k x^{2k+1}}{2k+1}, \qquad |x| < 1 .
+\]
+By Abel's theorem the identity extends to $x = 1$, which yields Leibniz's series $\pi/4 = 1 - 1/3 + 1/5 - \cdots$.
+
+\section{A continuous nowhere-differentiable function}
+
+In 1872 Weierstrass presented to the Berlin Academy a function that is continuous everywhere and differentiable nowhere. A version of his example is
+\begin{equation}\label{eq:weier}
+  W(x) = \sum_{k=0}^{\infty} a^k \cos(b^k \pi x),
+\end{equation}
+where $0 < a < 1$, $b$ is an odd integer, and $ab > 1 + \tfrac{3}{2}\pi$. Hardy showed in 1916 that the weaker condition $ab \geq 1$ suffices \cite{hardy}.
+
+Continuity is immediate from Section~3. Indeed, with $g_k(x) = a^k \cos(b^k \pi x)$ we have $|g_k(x)| \leq a^k$ and $\sum_k a^k = (1 - a)^{-1}$, so Theorem~2.3 gives uniform convergence and Theorem~3.1 gives continuity of $W$. For $a = 0.5$ and $b = 13$ the tail after $n$ terms is at most $2 \cdot 0.5^{n}$; ten terms therefore approximate $W$ to within $2 \times 10^{-3}$, about 0.1\% of $\|W\|_\infty = W(0) = 2$.
+
+Differentiability fails because the formally differentiated series has terms of size $\pi (ab)^k$, which grow geometrically. To make this precise one fixes $x$ and, for each $m$, chooses an integer $\alpha_m$ with $b^m x - \alpha_m \in (-\tfrac12, \tfrac12]$. Writing $x_m' = (\alpha_m \pm 1)/b^m$, with the sign chosen appropriately, one has $|x_m' - x| \leq \tfrac{3}{2} b^{-m}$. The difference quotient splits into the first $m$ terms and the remaining ones:
+\begin{align*}
+  \frac{W(x_m') - W(x)}{x_m' - x}
+  &= \sum_{k=0}^{m-1} a^k \, \frac{\cos(b^k \pi x_m') - \cos(b^k \pi x)}{x_m' - x} \\
+  &\quad + \sum_{k=m}^{\infty} a^k \, \frac{\cos(b^k \pi x_m') - \cos(b^k \pi x)}{x_m' - x}
+  = S_m + R_m .
+\end{align*}
+By the mean value theorem each term of $S_m$ is at most $\pi (ab)^k$ in absolute value, so
+\[
+  |S_m| \leq \pi \sum_{k=0}^{m-1} (ab)^k = \pi\, \frac{(ab)^m - 1}{ab - 1} < \frac{\pi (ab)^m}{ab - 1},
+\]
+while the choice of $x_m'$ makes every term of $R_m$ have the same sign, which gives $|R_m| \geq \tfrac{2}{3}(ab)^m$. Combining the two bounds,
+\begin{equation}\label{eq:lowerbound}
+  \left| \frac{W(x_m') - W(x)}{x_m' - x} \right|
+  \geq |R_m| - |S_m| > (ab)^m \left( \frac{2}{3} - \frac{\pi}{ab - 1} \right).
+\end{equation}
+Under the hypothesis on $ab$ the bracket is positive, so the difference quotients are unbounded as $m \to \infty$ while $x_m' \to x$, and $W'(x)$ cannot exist.
+
+\section{Remarks}
+
+Dini's theorem gives a partial converse to Theorem~3.1: if $K$ is compact, the $f_n$ are continuous on $K$, the sequence is monotone in $n$ (say $f_n(x) \le f_{n+1}(x)$ for all $n$ and $x$, or the reverse inequality), and the pointwise limit $f$ is continuous, then $f_n \to f$ uniformly on $K$ \cite[Ch.~7]{rudin}. Example~2.2 shows that continuity of the limit cannot be dropped.
+
+Uniform convergence is a sufficient condition for \eqref{eq:intlim}, not a necessary one. In the Lebesgue theory the dominated convergence theorem replaces it: if $f_n \to f$ almost everywhere and $|f_n| \leq g$ with $\int g < \infty$, then $\int f_n \to \int f$. The counterexample \eqref{eq:counter} fails this test as well, because $\sup_n f_n(x)$ behaves like $4/(e^2 x)$ near $0$, which is not integrable on $[0,1]$.
+
+\begin{thebibliography}{9}
+\bibitem{rudin} W.~Rudin, \emph{Principles of Mathematical Analysis}, 3rd ed., McGraw--Hill, New York, 1976.
+\bibitem{bartle} R.~G. Bartle and D.~R. Sherbert, \emph{Introduction to Real Analysis}, 4th ed., Wiley, Hoboken, NJ, 2011.
+\bibitem{hardy} G.~H. Hardy, Weierstrass's non-differentiable function, \emph{Trans.\ Amer.\ Math.\ Soc.} \textbf{17} (1916), 301--325.
+\end{thebibliography}
+
+\end{document}

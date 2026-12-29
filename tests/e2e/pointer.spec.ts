@@ -277,3 +277,13 @@ test("caret geometry helper agrees with the drag end point", async ({ page }) =>
   expect(Math.abs(focus.x - end.x)).toBeLessThan(4);
   expect(Math.abs(focus.y - end.y)).toBeLessThan(4);
 });
+
+test("text layers registered without their list of spans still belong to the right pieces of text", async ({ page }) => {
+  for (const spans of ["", "&textdivs=none"]) {
+    await open(page, `doc=two-column-paper&pages=1${spans}`);
+    const found = await runs(page, 1);
+    expect(found.length).toBeGreaterThan(100);
+    // PDF.js has empty pieces that mark the end of a line, and no span for them on the page
+    expect(found.filter((run) => run.itemText !== run.text)).toEqual([]);
+  }
+});

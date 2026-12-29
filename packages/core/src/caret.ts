@@ -1,4 +1,4 @@
-import { ensureGraphemeRects } from "./domMeasure.ts";
+import { ensureGraphemeRects, runsBackwards } from "./domMeasure.ts";
 import {
   boxAxisDelta,
   clamp,
@@ -43,9 +43,9 @@ function weightedBoxDistance(rect: NormalizedRect, p: Point, crossWeight: number
 }
 
 /**
- * Find the exact grapheme boundary inside a run closest to unrotated logical point `local`.
- * Uses linear nearest-boundary scan over grapheme intervals (exact even for mixed-direction
- * BiDi runs where projections aren't strictly monotonic!).
+ * Find the exact grapheme boundary inside a run closest to unrotated logical point `local`: the nearer
+ * side of the letter under it. In Arabic or Hebrew a number runs the other way than the letters around
+ * it, so each letter follows the direction of the neighbour next to it.
  */
 export function caretInRun(
   page: number,
@@ -74,33 +74,26 @@ export function caretInRun(
 
   const target = local.x * axisX + local.y * axisY;
 
-  let bestIdx = 0;
+  const centers = rects.map((r) => (r.x + r.width / 2) * axisX + (r.y + r.height / 2) * axisY);
+  let nearest = 0;
   let bestDist = Infinity;
-  const count = rects.length;
-
-  for (let b = 0; b <= count; b++) {
-    let proj: number;
-    if (b === 0) {
-      const r = rects[0];
-      const half = (Math.abs(axisX) * r.width + Math.abs(axisY) * r.height) / 2;
-      proj = (r.x + r.width / 2) * axisX + (r.y + r.height / 2) * axisY - half;
-    } else if (b === count) {
-      const r = rects[count - 1];
-      const half = (Math.abs(axisX) * r.width + Math.abs(axisY) * r.height) / 2;
-      proj = (r.x + r.width / 2) * axisX + (r.y + r.height / 2) * axisY + half;
-    } else {
-      const prev = rects[b - 1];
-      const next = rects[b];
-      const pProj = (prev.x + prev.width / 2) * axisX + (prev.y + prev.height / 2) * axisY;
-      const nProj = (next.x + next.width / 2) * axisX + (next.y + next.height / 2) * axisY;
-      proj = (pProj + nProj) / 2;
-    }
-    const dist = Math.abs(proj - target);
+  let [from, to] = [Infinity, -Infinity];
+  for (let i = 0; i < rects.length; i++) {
+    const half = (Math.abs(axisX) * rects[i].width + Math.abs(axisY) * rects[i].height) / 2;
+    const dist = Math.max(0, Math.abs(centers[i] - target) - half);
+    from = Math.min(from, centers[i] - half);
+    to = Math.max(to, centers[i] + half);
     if (dist < bestDist) {
       bestDist = dist;
-      bestIdx = b;
+      nearest = i;
     }
   }
+  const center = centers[nearest];
+  const fromPrev = nearest > 0 ? center - centers[nearest - 1] : Infinity;
+  const toNext = nearest < centers.length - 1 ? centers[nearest + 1] - center : Infinity;
+  const backwards = (Math.abs(fromPrev) < Math.abs(toNext) ? fromPrev : toNext) < 0;
+  // Past either end is all of it, also when a number stands there that runs the other way
+  const bestIdx = target < from ? 0 : target > to ? rects.length : nearest + (target > center !== backwards ? 1 : 0);
 
   return {
     page,
@@ -245,7 +238,7 @@ export function resolveCaretOnPage(
   let directArea = Infinity;
   for (let i = 0; i < layout.runs.length; i++) {
     const run = layout.runs[i];
-    if (run.isBackground) continue;
+    if (run.isBackground && !allowBackground) continue;
     const r = run.rect;
     if (local.x >= r.x && local.x <= rectRight(r) && local.y >= r.y && local.y <= rectBottom(r)) {
       const area = r.width * r.height;
@@ -460,9 +453,10 @@ export function expandCaretToWord(layout: PageLayout, caret: DocCaret): { start:
 
   // If boundary sits between a word character on the left and whitespace/punctuation on the right,
   // prefer the word character on the left!
-  const charAt = rawPos < text.length ? text[rawPos] : "";
-  const charBefore = rawPos > 0 ? text[rawPos - 1] : "";
-  const probePos = rawPos > 0 && !WORD_CHAR_RE.test(charAt) && WORD_CHAR_RE.test(charBefore) ? rawPos - 1 : rawPos;
+  const startsWord = /^[\p{L}\p{N}_]/u.test(text.slice(rawPos, rawPos + 2));
+  // With the accents that follow it, and as a whole when it takes two units
+  const before = startsWord ? null : /[\p{L}\p{N}_]\p{M}*$/u.exec(text.slice(Math.max(0, rawPos - 12), rawPos));
+  const probePos = before ? rawPos - before[0].length : rawPos;
 
   const segmenter = getWordSegmenter();
   let matchedStart = probePos;
@@ -669,11 +663,9 @@ export function caretRect(
   const boundary = found < 0 ? offsets.length - 1 : found;
   const trailing = boundary >= rects.length;
   const r = rects[trailing ? rects.length - 1 : boundary] ?? run.rect;
-  if (run.vertical) {
-    const upward = (Math.round(run.angle / 90) % 4 === 3) !== run.rtl;
-    return { x: r.x, y: trailing !== upward ? rectBottom(r) : r.y, width: r.width, height: 0 };
-  }
-  return { x: trailing !== run.rtl ? rectRight(r) : r.x, y: r.y, width: 0, height: r.height };
+  const far = trailing !== runsBackwards(run);
+  if (run.vertical) return { x: r.x, y: far ? rectBottom(r) : r.y, width: r.width, height: 0 };
+  return { x: far ? rectRight(r) : r.x, y: r.y, width: 0, height: r.height };
 }
 
 /** Place a caret on `line` at the inline coordinate `goal` (x for horizontal lines, y for vertical ones). */

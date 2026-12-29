@@ -1,0 +1,170 @@
+# Formulas written by somebody who had not seen the reader, after it was improved with the second list.
+# bench/README.md has the first run on them. The reader was improved with them afterwards.
+# calculus and real analysis
+i	f'(x_0)
+d	\lim_{h \to 0} \frac{f(x+h) - f(x)}{h} = f'(x)
+i	\lim_{n \to \infty} a_n = L
+d	\int_a^b f'(x)\,dx = f(b) - f(a)
+i	|x - c| < \delta
+d	f(x) = \sum_{k=0}^{n} \frac{f^{(k)}(a)}{k!}(x-a)^k + \frac{f^{(n+1)}(\xi)}{(n+1)!}(x-a)^{n+1}
+i	\int_0^1 x^2 \, dx = \frac{1}{3}
+d	\forall \varepsilon > 0 \; \exists \delta > 0 \colon \quad 0 < |x - a| < \delta \implies |f(x) - L| < \varepsilon
+i	f \in C^1([a,b])
+d	\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+i	\varepsilon > 0
+d	f(x) = \begin{cases} x^2 \sin\left(\frac{1}{x}\right), & x \neq 0, \\ 0, & x = 0. \end{cases}
+d	\begin{aligned} \int_0^{\pi} x \sin x \, dx &= \Bigl[-x\cos x\Bigr]_0^{\pi} + \int_0^{\pi} \cos x \, dx \\ &= \pi + \bigl[\sin x\bigr]_0^{\pi} \\ &= \pi. \end{aligned}
+i	\sum_{n=1}^{\infty} \frac{1}{n^p}
+d	\left( \int_a^b f(x) g(x) \, dx \right)^2 \leq \int_a^b f(x)^2 \, dx \int_a^b g(x)^2 \, dx
+i	e^{x} = 1 + x + O(x^2)
+d	\limsup_{n \to \infty} \left| \frac{a_{n+1}}{a_n} \right| < 1 \quad \Longrightarrow \quad \sum_{n=1}^{\infty} a_n \text{ converges absolutely}
+d	\oint_{\partial D} (P\,dx + Q\,dy) = \iint_D \left( \frac{\partial Q}{\partial x} - \frac{\partial P}{\partial y} \right) dx\,dy
+i	\sup_{x \in [0,1]} |f_n(x) - f(x)| \to 0
+d	\int_a^b f(x)\,dx = \lim_{n\to\infty} \sum_{i=1}^{n} f(x_i^*)\,\Delta x, \qquad \Delta x = \frac{b-a}{n}
+# linear algebra
+i	A \in \mathbb{R}^{m \times n}
+d	\begin{pmatrix} 2 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{pmatrix} \begin{pmatrix} x_1 \\ x_2 \\ x_3 \end{pmatrix} = \begin{pmatrix} 1 \\ 0 \\ 1 \end{pmatrix}
+i	\det(A) \neq 0
+d	\det \begin{bmatrix} a & b \\ c & d \end{bmatrix} = ad - bc
+i	\lambda_1 \geq \lambda_2 \geq \cdots \geq \lambda_n
+d	A = U \Sigma V^{\top} = \sum_{i=1}^{r} \sigma_i \, u_i v_i^{\top}
+i	\operatorname{rank}(A) = r
+d	p_A(\lambda) = \det(\lambda I - A) = \lambda^n - \operatorname{tr}(A)\,\lambda^{n-1} + \cdots + (-1)^n \det(A)
+d	\begin{aligned} u_1 &= v_1, \\ u_k &= v_k - \sum_{j=1}^{k-1} \frac{\langle v_k, u_j \rangle}{\langle u_j, u_j \rangle}\, u_j, \qquad k = 2, \dots, n \end{aligned}
+i	\langle u, v \rangle = u^\top v
+d	\hat{x} = \operatorname*{arg\,min}_{x \in \mathbb{R}^n} \|Ax - b\|_2^2 = (A^\top A)^{-1} A^\top b
+i	\|x\|_2
+d	\lambda_{\max}(A) = \max_{x \neq 0} \frac{x^{T} A x}{x^{T} x}
+i	A = Q\Lambda Q^{-1}
+d	A = \begin{pmatrix} a_{11} & a_{12} & \cdots & a_{1n} \\ a_{21} & a_{22} & \cdots & a_{2n} \\ \vdots & \vdots & \ddots & \vdots \\ a_{m1} & a_{m2} & \cdots & a_{mn} \end{pmatrix}
+i	\dim \ker T + \dim \operatorname{im} T = \dim V
+d	J_k(\lambda) = \begin{bmatrix} \lambda & 1 & & \\ & \lambda & \ddots & \\ & & \ddots & 1 \\ & & & \lambda \end{bmatrix} \in \mathbb{C}^{k \times k}
+d	\left[\begin{array}{ccc|c} 1 & 2 & -1 & 3 \\ 0 & 1 & 4 & -2 \\ 0 & 0 & 1 & 5 \end{array}\right]
+i	\mathbf{e}_j
+d	\|A\|_F = \sqrt{\sum_{i=1}^{m} \sum_{j=1}^{n} |a_{ij}|^2} = \sqrt{\operatorname{tr}(A^{*} A)}
+# probability and statistics
+i	X \sim \mathcal{N}(\mu, \sigma^2)
+d	P(A \mid B) = \frac{P(B \mid A)\, P(A)}{P(B)}
+i	P(A \cap B) = P(A)P(B)
+d	f(x) = \frac{1}{\sigma\sqrt{2\pi}} \exp\left( -\frac{(x-\mu)^2}{2\sigma^2} \right)
+i	\bar{X}_n
+d	\sqrt{n}\,\frac{\bar{X}_n - \mu}{\sigma} \xrightarrow{d} \mathcal{N}(0,1)
+i	\alpha = 0.05
+d	\Pr\bigl(|X - \mu| \geq k\sigma\bigr) \leq \frac{1}{k^2}
+d	P(X = k) = \binom{n}{k} p^k (1-p)^{n-k}, \quad k = 0, 1, \ldots, n
+i	\mathbb{E}[X] = \mu
+d	\begin{aligned} \ell(\mu, \sigma^2) &= \sum_{i=1}^{n} \log f(x_i; \mu, \sigma^2) \\ &= -\frac{n}{2}\log(2\pi\sigma^2) - \frac{1}{2\sigma^2}\sum_{i=1}^{n}(x_i - \mu)^2 \end{aligned}
+i	\operatorname{Var}(X) = \mathbb{E}[X^2] - (\mathbb{E}[X])^2
+d	s^2 = \frac{1}{n-1} \sum_{i=1}^{n} (x_i - \bar{x})^2
+i	p < 0.001
+d	\bar{x} \pm t_{n-1,\,1-\alpha/2} \frac{s}{\sqrt{n}}
+i	\hat{\theta}_{\mathrm{MLE}}
+d	\Sigma = \begin{pmatrix} \sigma_1^2 & \rho\sigma_1\sigma_2 \\ \rho\sigma_1\sigma_2 & \sigma_2^2 \end{pmatrix}
+d	\operatorname{Var}(Y) = \mathbb{E}\left[\operatorname{Var}(Y \mid X)\right] + \operatorname{Var}\left(\mathbb{E}[Y \mid X]\right)
+i	X_1, \dots, X_n \overset{\text{iid}}{\sim} F
+d	F(x) = \begin{cases} 1 - e^{-\lambda x}, & x \geq 0, \\ 0, & x < 0. \end{cases}
+# physics
+i	F = ma
+d	i\hbar \frac{\partial}{\partial t} \Psi(\mathbf{r}, t) = \left[ -\frac{\hbar^2}{2m} \nabla^2 + V(\mathbf{r}, t) \right] \Psi(\mathbf{r}, t)
+i	\hbar \omega
+d	\begin{aligned} \nabla \cdot \mathbf{E} &= \frac{\rho}{\varepsilon_0}, & \nabla \times \mathbf{E} &= -\frac{\partial \mathbf{B}}{\partial t}, \\ \nabla \cdot \mathbf{B} &= 0, & \nabla \times \mathbf{B} &= \mu_0 \mathbf{J} + \mu_0 \varepsilon_0 \frac{\partial \mathbf{E}}{\partial t}. \end{aligned}
+i	v_0
+d	\frac{d}{dt} \left( \frac{\partial L}{\partial \dot{q}_i} \right) - \frac{\partial L}{\partial q_i} = 0
+i	E = mc^2
+d	E_n = \hbar\omega \left( n + \frac{1}{2} \right), \qquad n = 0, 1, 2, \dots
+i	\mathbf{B} = \nabla \times \mathbf{A}
+d	\mathbf{F} = q\left(\mathbf{E} + \mathbf{v} \times \mathbf{B}\right)
+d	\ddot{\theta} + \frac{g}{\ell} \sin\theta = 0
+i	g \approx 9.81\,\mathrm{m/s^2}
+d	\begin{pmatrix} ct' \\ x' \end{pmatrix} = \begin{pmatrix} \gamma & -\gamma\beta \\ -\gamma\beta & \gamma \end{pmatrix} \begin{pmatrix} ct \\ x \end{pmatrix}, \qquad \gamma = \frac{1}{\sqrt{1 - v^2/c^2}}
+i	[\hat{x}, \hat{p}] = i\hbar
+d	\mathbf{E}(\mathbf{r}) = \frac{1}{4\pi\varepsilon_0} \int \frac{\rho(\mathbf{r}')\,(\mathbf{r} - \mathbf{r}')}{|\mathbf{r} - \mathbf{r}'|^3} \, d^3 r'
+i	\epsilon_0
+d	\sigma_x = \begin{pmatrix} 0 & 1 \\ 1 & 0 \end{pmatrix}, \quad \sigma_y = \begin{pmatrix} 0 & -i \\ i & 0 \end{pmatrix}, \quad \sigma_z = \begin{pmatrix} 1 & 0 \\ 0 & -1 \end{pmatrix}
+d	\begin{aligned} W &= \int_{x_1}^{x_2} F\,dx = \int_{x_1}^{x_2} m \frac{dv}{dt}\,dx \\ &= \int_{v_1}^{v_2} m v \, dv = \tfrac{1}{2} m v_2^2 - \tfrac{1}{2} m v_1^2 \end{aligned}
+i	\langle \psi | \hat{H} | \psi \rangle
+d	\psi_n(x) = \sqrt{\frac{2}{L}} \sin\left(\frac{n\pi x}{L}\right), \qquad E_n = \frac{n^2 \pi^2 \hbar^2}{2 m L^2}
+# machine learning and optimisation
+i	\eta = 10^{-3}
+d	\theta_{t+1} = \theta_t - \eta \nabla_\theta \mathcal{L}(\theta_t)
+i	\theta^\ast
+d	\mathcal{L}(\theta) = -\frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} y_{ik} \log \hat{y}_{ik}
+i	\nabla_\theta \mathcal{L}
+d	\operatorname{softmax}(z)_k = \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}
+i	\sigma(z) = 1/(1+e^{-z})
+d	\hat{w} = \operatorname*{arg\,min}_{w} \; \|y - Xw\|_2^2 + \lambda \|w\|_2^2 = (X^\top X + \lambda I)^{-1} X^\top y
+d	\begin{aligned} m_t &= \beta_1 m_{t-1} + (1 - \beta_1) g_t, \\ v_t &= \beta_2 v_{t-1} + (1 - \beta_2) g_t^2, \\ \hat{m}_t &= \frac{m_t}{1 - \beta_1^t}, \qquad \hat{v}_t = \frac{v_t}{1 - \beta_2^t}, \\ \theta_t &= \theta_{t-1} - \alpha \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}. \end{aligned}
+i	x \in \mathbb{R}^d
+d	\begin{aligned} \min_{w, b, \xi} \quad & \frac{1}{2}\|w\|^2 + C \sum_{i=1}^{n} \xi_i \\ \text{s.t.} \quad & y_i (w^\top x_i + b) \geq 1 - \xi_i, \quad \xi_i \geq 0, \quad i = 1, \dots, n \end{aligned}
+i	\|w\|_1 \leq t
+d	\operatorname{Attention}(Q, K, V) = \operatorname{softmax}\left( \frac{QK^\top}{\sqrt{d_k}} \right) V
+i	\mathcal{D} = \{(x_i, y_i)\}_{i=1}^{N}
+d	\mathcal{L}(x, \lambda, \nu) = f_0(x) + \sum_{i=1}^{m} \lambda_i f_i(x) + \sum_{j=1}^{p} \nu_j h_j(x)
+i	\operatorname{ReLU}(x) = \max(0, x)
+d	f(\lambda x + (1-\lambda) y) \leq \lambda f(x) + (1 - \lambda) f(y), \quad \forall x, y \in \operatorname{dom} f, \; \lambda \in [0, 1]
+d	\log p_\theta(x) \geq \mathbb{E}_{q_\phi(z \mid x)}\left[ \log p_\theta(x \mid z) \right] - D_{\mathrm{KL}}\left( q_\phi(z \mid x) \,\|\, p(z) \right)
+i	\beta_1 = 0.9
+d	f(x_k) - f(x^\star) \leq \frac{L \|x_0 - x^\star\|^2}{2k}
+# number theory, algebra and combinatorics
+i	a \equiv b \pmod{n}
+d	a^{p-1} \equiv 1 \pmod{p} \quad \text{for } p \nmid a
+i	\gcd(a, b) = 1
+d	\zeta(s) = \sum_{n=1}^{\infty} \frac{1}{n^s} = \prod_{p \text{ prime}} \frac{1}{1 - p^{-s}}, \qquad \operatorname{Re}(s) > 1
+i	p \mid n
+d	(x + y)^n = \sum_{k=0}^{n} \binom{n}{k} x^{k} y^{n-k}
+i	\mathbb{Z}/n\mathbb{Z}
+d	\varphi(n) = n \prod_{p \mid n} \left( 1 - \frac{1}{p} \right)
+d	|G| = [G : H] \cdot |H|
+i	\binom{n}{k}
+d	\left| \bigcup_{i=1}^{n} A_i \right| = \sum_{k=1}^{n} (-1)^{k+1} \sum_{1 \leq i_1 < \cdots < i_k \leq n} \left| A_{i_1} \cap \cdots \cap A_{i_k} \right|
+i	\varphi(n)
+d	\begin{cases} x \equiv 2 \pmod{3}, \\ x \equiv 3 \pmod{5}, \\ x \equiv 2 \pmod{7} \end{cases} \quad \Longleftrightarrow \quad x \equiv 23 \pmod{105}
+i	G/\ker\varphi \cong \operatorname{im}\varphi
+d	C_n = \frac{1}{n+1} \binom{2n}{n} = \frac{(2n)!}{(n+1)!\, n!}
+i	H \trianglelefteq G
+d	\sum_{n \geq 0} F_n x^n = \frac{x}{1 - x - x^2}
+d	\begin{aligned} \sum_{k=1}^{n+1} k &= \sum_{k=1}^{n} k + (n+1) \\ &= \frac{n(n+1)}{2} + (n+1) \\ &= \frac{(n+1)(n+2)}{2}. \end{aligned}
+i	F_n = F_{n-1} + F_{n-2}
+d	\left( \frac{a}{p} \right) = \begin{cases} 0 & \text{if } p \mid a, \\ 1 & \text{if } a \text{ is a quadratic residue modulo } p, \\ -1 & \text{otherwise.} \end{cases}
+# differential equations and numerical methods
+i	y' = f(t, y)
+d	y_{n+1} = y_n + h\, f(t_n, y_n)
+i	y(0) = y_0
+d	\begin{aligned} k_1 &= f(t_n, y_n), \\ k_2 &= f\left(t_n + \tfrac{h}{2}, \, y_n + \tfrac{h}{2} k_1\right), \\ k_3 &= f\left(t_n + \tfrac{h}{2}, \, y_n + \tfrac{h}{2} k_2\right), \\ k_4 &= f(t_n + h, \, y_n + h k_3), \\ y_{n+1} &= y_n + \frac{h}{6}\left(k_1 + 2k_2 + 2k_3 + k_4\right). \end{aligned}
+i	h = 0.01
+d	x_{k+1} = x_k - \frac{f(x_k)}{f'(x_k)}
+i	O(h^4)
+d	\begin{cases} u_t = \alpha\, u_{xx}, & 0 < x < L, \; t > 0, \\ u(0, t) = u(L, t) = 0, & t > 0, \\ u(x, 0) = g(x), & 0 \leq x \leq L. \end{cases}
+d	y'' + 2\zeta\omega_0 y' + \omega_0^2 y = 0
+i	\kappa(A) = \|A\| \|A^{-1}\|
+d	y(t) = C_1 e^{r_1 t} + C_2 e^{r_2 t}, \qquad r_{1,2} = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+i	x_{k+1}
+d	\frac{u_{i+1} - 2u_i + u_{i-1}}{h^2} = u''(x_i) + \frac{h^2}{12} u^{(4)}(\xi_i)
+i	|1 + h\lambda| \leq 1
+d	\begin{pmatrix} b_1 & c_1 & & & \\ a_2 & b_2 & c_2 & & \\ & \ddots & \ddots & \ddots & \\ & & a_{n-1} & b_{n-1} & c_{n-1} \\ & & & a_n & b_n \end{pmatrix} \begin{pmatrix} x_1 \\ x_2 \\ \vdots \\ x_{n-1} \\ x_n \end{pmatrix} = \begin{pmatrix} d_1 \\ d_2 \\ \vdots \\ d_{n-1} \\ d_n \end{pmatrix}
+i	\dot{\mathbf{x}} = A\mathbf{x}
+d	\int_a^b f(x)\,dx = \frac{h}{2}\left[ f(x_0) + 2\sum_{i=1}^{n-1} f(x_i) + f(x_n) \right] - \frac{(b-a)h^2}{12} f''(\xi)
+d	x_i^{(k+1)} = \frac{1}{a_{ii}} \Bigl( b_i - \sum_{j \neq i} a_{ij} x_j^{(k)} \Bigr), \qquad i = 1, \dots, n
+i	\mathrm{tol} = 10^{-8}
+d	y_{k+1}(t) = y_0 + \int_{t_0}^{t} f\bigl(s, y_k(s)\bigr)\,ds
+# economics, finance and engineering
+i	r_f
+d	\mathrm{NPV} = \sum_{t=0}^{T} \frac{CF_t}{(1 + r)^t}
+i	\beta_i = 1.2
+d	\begin{aligned} C(S, t) &= S\,N(d_1) - K e^{-r(T-t)} N(d_2), \\ d_{1,2} &= \frac{\ln(S/K) + \left(r \pm \frac{\sigma^2}{2}\right)(T - t)}{\sigma\sqrt{T - t}} \end{aligned}
+i	Y = A K^{\alpha} L^{1-\alpha}
+d	\mathbb{E}[R_i] = r_f + \beta_i \left( \mathbb{E}[R_m] - r_f \right), \qquad \beta_i = \frac{\operatorname{Cov}(R_i, R_m)}{\operatorname{Var}(R_m)}
+i	\Delta = \partial V / \partial S
+d	\max_{\{c_t\}_{t=0}^{\infty}} \; \mathbb{E}_0 \sum_{t=0}^{\infty} \beta^t u(c_t) \quad \text{subject to} \quad c_t + k_{t+1} = f(k_t) + (1 - \delta) k_t
+d	H(s) = \frac{Y(s)}{U(s)} = \frac{K}{\tau s + 1}
+i	R = 50\,\Omega
+d	u(t) = K_p e(t) + K_i \int_0^t e(\tau)\,d\tau + K_d \frac{de(t)}{dt}
+i	\sigma_y = 250\,\mathrm{MPa}
+d	dS_t = \mu S_t \, dt + \sigma S_t \, dW_t
+i	i = 4\%
+d	P = \sum_{t=1}^{n} \frac{c F}{(1+y)^t} + \frac{F}{(1+y)^n}
+i	\omega_c = 2\pi f_c
+d	EI \frac{d^4 w}{dx^4} = q(x), \qquad w(0) = w'(0) = 0
+d	\begin{aligned} \dot{x}(t) &= A x(t) + B u(t), \\ y(t) &= C x(t) + D u(t) \end{aligned}
+i	\varepsilon_{p} = \frac{\partial Q}{\partial P} \frac{P}{Q}
+d	u'(c_t) = \beta\, \mathbb{E}_t\left[ (1 + r_{t+1})\, u'(c_{t+1}) \right]

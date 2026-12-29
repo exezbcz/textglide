@@ -16,9 +16,10 @@ Both scripts write their results into the tables below.
 <!-- size:start -->
 | File | Minified | Gzipped |
 | --- | --: | --: |
-| textglide (attachTextglide) | 81.1 KB | 30.8 KB |
-| textglide (styles.css) | 1.9 KB | 0.7 KB |
-| **textglide in total** | 83.0 KB | 31.5 KB |
+| textglide (attachTextglide) | 106.6 KB | 41.8 KB |
+| textglide (styles.css) | 2.6 KB | 0.8 KB |
+| **textglide in total** | 109.2 KB | 42.6 KB |
+| textglide/latex, if you import it | 100.7 KB | 40.7 KB |
 | PDF.js 6.5.438 core | 474.3 KB | 136.1 KB |
 | PDF.js 6.5.438 worker | 1271.9 KB | 378.4 KB |
 | PDF.js 6.5.438 viewer | 174.8 KB | 53.0 KB |
@@ -26,6 +27,8 @@ Both scripts write their results into the tables below.
 <!-- size:end -->
 
 KB is 1,000 bytes.
+
+The option that copies [formulas as LaTeX](#formulas) is not in the total, because nobody gets it without importing `textglide/latex`.
 
 ## Speed
 
@@ -76,3 +79,61 @@ And the work done once per page. textglide reads a page after PDF.js has drawn i
 - GPU and compositor time are not counted.
 
 The raw numbers are in [speed.json](speed.json).
+
+## Formulas
+
+How often does `textglide/latex` give back the formula that was printed? Two formulas count as the same when KaTeX builds the same thing from them, so `\dfrac` or an extra thin space makes no difference. There are three results:
+
+- **Correct.**
+- **Characters.** The formula was not fully understood, and at least a part of it copies as plain text, as without the option.
+- **Wrong.** LaTeX that says something else than the page. This one has to stay near zero.
+
+```bash
+npm run bench:latex                    # the formulas, one per page
+npm run bench:latex -- --show wrong    # with every copy that is wrong
+npm run bench:latex:documents
+npm run bench:latex:papers -- folder --download    # 40 papers from arXiv, 70 MB (--set 2: only the second 20)
+```
+
+**On published papers.** Two sets of 20 papers from arXiv, 940 pages and 25,678 formulas. The rule was fixed beforehand: the first paper submitted from 3 November on (second set: 10 November) in each of 20 fields, half from 2020 and half from 2026, skipping those without LaTeX source. The whole paper is selected and copied, and the copy is compared with the authors' source.
+
+| Papers | Formulas | Correct | Characters | Wrong |
+| --- | --: | --: | --: | --: |
+| **Second set, never seen before** | 12,010 | 10,684 (89.0%) | 1,024 (8.5%) | **302 (2.5%)** |
+| Second set, after fixing what it showed | 12,010 | 10,819 (90.1%) | 995 (8.3%) | 196 (1.6%) |
+| First set, before anything was changed | 13,668 | 9,575 (70.1%) | 2,859 (20.9%) | 1,234 (9.0%) |
+| First set, now | 13,668 | 11,829 (86.5%) | 1,674 (12.2%) | 165 (1.2%) |
+
+**For a paper it has never seen, go by the first row.** The reader was finished before those papers were chosen. The mark set beforehand was at most 2% wrong, and it was not met. The first score was 2.8%. Some of that was the test's own fault, and correcting it gave 2.3%. Two reviews later found that the test let some wrong copies pass: a formula in the place of another one, a lost strike-through and a lost line in a matrix. All four rows are measured with the stricter test. The other rows are flattered, because the reader was improved with those papers.
+
+About a third of the 302 came from one font, a newer version of newtx that numbers its letters in its own way: *A* was copied as `\mu` and *V* as `\rightharpoondown`. A font whose letters contradict TeX's numbering is now read by the names in the PDF.
+
+Papers differ a lot. In the second set, between 62% and 97% is correct now. About half of what is still wrong is in three papers. In two of those the copy mostly says what the page says, but the authors had typed only a part of it as math: `µm$^2$` comes out as `\mu\mathrm{m}^2`. That counts as wrong here. Most of the rest is a formula cut into pieces, such as the two columns of an aligned system, or joined with a word, a number or a formula beside it. A few are misread: in one small matrix two columns ran together.
+
+The copies also have 831 formulas that are not in the source, about 490 of them labels in the figures of one paper.
+
+**On made-up formulas it had never seen.** 160 formulas and 4 documents were written by somebody who had not seen the reader, and measured once before anything was changed:
+
+| Never seen before | Formulas | Correct | Characters | Wrong |
+| --- | --: | --: | --: | --: |
+| One per page, set five ways | 800 | 776 (97.0%) | 17 (2.1%) | 7 (0.9%) |
+| In 4 documents, 13 pages | 449 | 407 (90.6%) | 39 (8.7%) | 3 (0.7%) |
+| The first 800, without the option | 800 | 0 | 800 | 0 |
+
+In the documents, 2 rows of tables also came out as formulas. Most of the "characters" there are a lone number or symbol, brackets left outside the `$`, or a formula that came out in two pieces.
+
+An earlier version, on an earlier list of 160, had 91.3% correct and 4.1% wrong. These numbers are from before the test got stricter.
+
+**On the formulas in this repo.** The reader has been improved with these, so they only show that nothing got worse: 3,378 of 3,426 correct (98.6%), 48 as characters, 0 wrong. In the 9 documents 761 of 792 are correct, 31 are characters and 0 are wrong.
+
+The five ways are pdfLaTeX with Computer Modern, Latin Modern and Times, LuaLaTeX with Latin Modern Math, and KaTeX printed by Chrome. The formulas in this repo are also set a sixth way, with the older Times package mathptmx.
+
+**Time.** Reading a page takes about 5 ms, once, when a selection first reaches it, and 8 ms at most. After a zoom most pages are used as they are, and the others take about 3 ms. Writing the text of a full page takes about 0.3 ms, and nothing while the selection on it stays the same: with 48 pages selected, a step of dragging takes 0.1 ms. Measured on an Apple M3 Pro, on 11 pages in Chromium and WebKit, and for the 48 pages on two papers in Node.
+
+**Memory.** A page that was read keeps about 300 KB, for up to 48 pages, and about 460 KB when PDF.js no longer keeps its own list of what the page draws. In the heaviest papers it is 640 and 830 KB. Measured in Node on 925 pages, nearly all from papers.
+
+### What it doesn't tell you
+
+- Everything here was set by TeX or KaTeX. Word, InDesign and scanned books were not measured.
+- 40 papers are not many, and each has fonts and habits of its own. With a font the reader does not know, a paper can do much worse than the average: one had 36% wrong before its font was known.
+- What counts as correct is what the authors' source says. The test itself could not read 90 of its formulas, and left them out.

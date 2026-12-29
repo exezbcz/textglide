@@ -83,6 +83,128 @@
     &.moving { opacity: 1; }
   }
 }
+/*
+ * One page pulled apart into its layers, bottom first, with a label beside each layer.
+ * Sizes are shares of the width, so the picture is the same on a phone.
+ */
+@utility layers {
+  position: relative;
+  height: 0;
+  padding-bottom: 76.5%;
+  /* Each is as far above the next as it is deep, so none covers what is on the one below */
+  & .layer {
+    position: absolute;
+    left: 8.5%;
+    width: 58%;
+    border-radius: 4px;
+    background: #fff;
+    transform: rotateX(60deg) rotateZ(-32deg);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.09);
+  }
+  & .layer img { display: block; width: 100%; height: auto; }
+  & .layer:nth-child(1) { top: 55.5%; }
+  & .layer:nth-child(2) { top: 27.8%; }
+  & .layer:nth-child(3) { top: 0; }
+  /* Beside the right corner of its layer */
+  & p {
+    position: absolute;
+    left: 75%;
+    width: 23%;
+    translate: 0 -50%;
+    font-size: 14px;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  & p:nth-of-type(1) { top: 22%; font-weight: 500; }
+  & p:nth-of-type(2) { top: 49.8%; color: var(--muted-foreground); }
+  & p:nth-of-type(3) { top: 77.5%; color: var(--muted-foreground); }
+}
+/* The same switch as in the live comparison. */
+@utility segments {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: 99px;
+  background: rgb(36 36 36 / 0.045);
+  padding: 2px;
+  & button {
+    height: 28px;
+    border-radius: 99px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: color-mix(in oklab, var(--foreground) 60%, transparent);
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+    &:hover { color: var(--foreground); }
+    &[aria-pressed="true"] { background: var(--surface-inset); color: var(--foreground); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 0 0 1px var(--segment-edge); }
+  }
+}
+/* The copy demo: a page with a recorded drag, and beside it what the clipboard held in PDF.js and with textglide. */
+@utility copied {
+  display: grid;
+  gap: 12px;
+  @media (width >= 40rem) { grid-template-columns: 1fr 1fr; }
+  @media (width >= 72rem) { grid-template-columns: 9fr 11fr; }
+  & > *, & .rows > * { display: flex; min-width: 0; flex-direction: column; }
+  & .rows { display: grid; gap: 12px; grid-template-rows: 1fr 1fr; }
+  & .label {
+    position: relative;
+    display: flex;
+    height: 36px;
+    flex: none;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  & kbd {
+    position: absolute;
+    right: 8px;
+    border-radius: 7px;
+    background: #fff;
+    padding: 2px 9px;
+    font: 500 13px/20px var(--font-sans);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 2px 0 rgb(0 0 0 / 0.1);
+    opacity: 0;
+    transition: opacity 0.18s, translate 0.08s, box-shadow 0.08s;
+  }
+  &[data-keys] kbd { opacity: 1; }
+  &[data-pressed] kbd { translate: 0 2px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 0 0 rgb(0 0 0 / 0.1); }
+  & .page {
+    display: grid;
+    flex: 1;
+    align-items: center;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    /* A phone shows the part of the page with the drag in it, so the pastes are not far below */
+    @media (width < 40rem) { flex: none; align-items: start; aspect-ratio: 181 / 128; }
+  }
+  & .sheet {
+    position: relative;
+    display: grid;
+    @media (width < 40rem) { margin-top: -24.75%; }
+    & img { grid-area: 1 / 1; width: 100%; height: auto; }
+    & svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--brand); mix-blend-mode: multiply; }
+    & .halo, & .caret { fill: none; stroke: #fff; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+    & .caret { stroke: #0c0c0d; stroke-width: 2; }
+  }
+  /* All examples lie in one cell and the hidden ones keep their room. So the boxes have the size of the tallest, and a switch only fades */
+  & [data-example] { transition: opacity 0.25s, visibility 0.25s; }
+  & [data-off] { opacity: 0; visibility: hidden; }
+  & .paste {
+    display: grid;
+    flex: 1;
+    align-items: start;
+    padding: 12px 16px;
+    & > * { grid-area: 1 / 1; min-width: 0; }
+    & pre { font: 400 16px/1.5 var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere; }
+    & pre.small { font: 400 12px/15px var(--font-mono); }
+    & img { margin-top: 14px; width: min(100%, 320px); height: auto; }
+    /* A line that ends with a break, as the clipboard has it */
+    & span:not(:last-child)::after { content: " ↵" / ""; color: rgb(0 0 0 / 0.28); }
+  }
+  & [data-empty] .paste > * { opacity: 0; }
+}
 @utility button {
   display: inline-flex;
   height: 36px;

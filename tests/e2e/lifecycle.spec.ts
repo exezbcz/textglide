@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { at, drag, eventCount, events, norm, open, selection } from "./helpers.ts";
+import { at, drag, eventCount, events, frames, norm, open, selection } from "./helpers.ts";
 
 test.describe("05 interleaved columns", () => {
   // Reading order puts the whole left column first; the DOM alternates left/right row by row.
@@ -53,7 +53,7 @@ test.describe("06 page mounts", () => {
 
 test.describe("09 vector brackets", () => {
   test("09 a page registered before its canvas is painted hugs the brackets once it is painted", async ({ page }) => {
-    const selectMatrix = async () => {
+    const selectMatrix = async (holdMs = 0) => {
       await page.evaluate(() => window.h.scrollToPage(2));
       const cells = await page.evaluate(() => {
         const all = window.h.runs(2);
@@ -66,28 +66,38 @@ test.describe("09 vector brackets", () => {
       });
       const first = cells[0];
       const last = cells[cells.length - 1];
-      await drag(page, [
-        { x: first.x + first.w * 0.1, y: first.y + first.h / 2 },
-        { x: last.x + last.w * 0.95, y: last.y + last.h / 2 },
-      ]);
+      const inLast = (part: number) => ({ x: last.x + last.w * part, y: last.y + last.h / 2 });
+      await drag(page, [{ x: first.x + first.w * 0.1, y: first.y + first.h / 2 }, inLast(0.95)], { release: false });
+      for (const until = Date.now() + holdMs; Date.now() < until; ) {
+        for (const part of [0.4, 0.95]) await page.mouse.move(inLast(part).x, inLast(part).y);
+        await frames(page, 2);
+      }
+      await page.mouse.up();
       const left = Math.min(...cells.map((c) => c.x));
       const right = Math.max(...cells.map((c) => c.x + c.w));
-      const box = (await page.evaluate(() => window.h.overlayBox(2)))!;
-      await page.keyboard.press("Escape");
-      return { hugLeft: left - box.x, hugRight: box.right - right };
+      return async () => {
+        const box = (await page.evaluate(() => window.h.overlayBox(2)))!;
+        return { left: Math.round(left - box.x), right: Math.round(box.right - right) };
+      };
     };
 
     await open(page, "doc=latex-splines&pages=1,2");
-    const painted = await selectMatrix();
+    const painted = await (await selectMatrix())();
 
+    // Painted when the drag is over and nothing moves any more
     await open(page, "doc=latex-splines&pages=1,2&canvas=late");
-    const blank = await selectMatrix();
+    const hug = await selectMatrix();
     // Premise: ink is what widens the highlight, so a blank canvas gives a visibly narrower one.
-    expect(painted.hugLeft).toBeGreaterThan(blank.hugLeft + 2);
+    expect(painted.left).toBeGreaterThan((await hug()).left + 2);
     await page.evaluate(() => window.h.paintCanvases());
-    const later = await selectMatrix();
-    expect(later.hugLeft).toBeCloseTo(painted.hugLeft, 0);
-    expect(later.hugRight).toBeCloseTo(painted.hugRight, 0);
+    await expect.poll(hug, { timeout: 15_000 }).toEqual(painted);
+
+    // Painted after a long drag, and selected again at once
+    await open(page, "doc=latex-splines&pages=1,2&canvas=late");
+    await selectMatrix(1000);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.h.paintCanvases());
+    await expect.poll(await selectMatrix(), { timeout: 15_000 }).toEqual(painted);
   });
 });
 
