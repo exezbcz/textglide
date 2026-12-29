@@ -451,12 +451,19 @@ test("thousands of tiny letters made up to stall the reader don't", async () => 
     return (user + system) / 1000;
   };
   const stairs = Array.from({ length: 1600 }, (_, i): Letter => italic("x", 60 + (400 / 1600) * (1599 - i), 100.7 + 0.24 * (1599 - i), 0.15, 0.5));
-  const steps = await took([italic("X", 52, 100.5, 1, 1), ...stairs], [[50, 550, 100]]);
   let x = 50;
   const put = (ch: string, gap: number): Letter => ["CMR10", ch.charCodeAt(0), ch, (x += 0.1 + gap), 100, 0.1, 0.2];
   const nested = [..."(".repeat(800), "1", ...")".repeat(800)].map((ch) => put(ch, 0.01)).concat(Array.from({ length: 800 }, () => put("1", 0.03)));
-  const brackets = await took([...nested, italic("x", x + 0.1, 100, 0.1, 0.2)]);
-  assert.ok(steps < 1500 && brackets < 1500, `${Math.round(steps)} ms and ${Math.round(brackets)} ms`);
+  const pages: Array<[string, number, Letter[], Letter[], Array<[number, number, number]>?]> = [
+    ["stairs", 10, stairs, [italic("X", 52, 100.5, 1, 1), ...stairs], [[50, 550, 100]]],
+    ["brackets", 25, nested, [...nested, italic("x", x + 0.1, 100, 0.1, 0.2)]],
+  ];
+  // Against the same letters without the one that sets them off, on the same computer
+  for (const [name, most, plain, full, lines] of pages) {
+    const short = Math.min(await took(plain, lines), await took(plain, lines), await took(plain, lines));
+    const long = await took(full, lines);
+    assert.ok(long < most * short, `${name}: ${Math.round(short)} ms without that letter, ${Math.round(long)} ms with it`);
+  }
 });
 
 /** A text of a font whose letters are all this wide. */
