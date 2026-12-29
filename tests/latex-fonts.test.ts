@@ -368,8 +368,12 @@ test("a page of small letters around sums is read in step with its length", asyn
     const { user, system } = cpuUsage(start);
     return (user + system) / 1000;
   };
-  await took(300);
-  assert.ok((await took(5000)) < 1200);
+  // Once for nothing: the first page is slow, and next to a slow short page every long one looks fast
+  await took(1000);
+  const best = async (n: number) => Math.min(await took(n), await took(n), await took(n));
+  // Four times the letters, on the same computer. It takes over twenty times as long if no label is too long to read
+  const [short, long] = [await best(1000), await best(4000)];
+  assert.ok(long < 14 * short, `${Math.round(short)} ms for 1000 letters, ${Math.round(long)} ms for 4000`);
 });
 
 test("a very long row below a sum takes no time", async () => {
